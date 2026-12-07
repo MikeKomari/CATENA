@@ -1,0 +1,91 @@
+# Production on one VM with an existing PostgreSQL (ADR 0010).
+# Run through the Makefile: `make prod-env`, edit .env.prod, then `make prod-up`.
+#
+# All services use the host network, so they reach PostgreSQL at 127.0.0.1
+# with no change to postgresql.conf or pg_hba.conf. api and web listen on
+# 127.0.0.1 only; Caddy is the only public listener (80/443) and gets the
+# TLS certificate automatically.
+name: catena-prod
+
+x-hardening: &hardening
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  migrate:
+    build: { context: .., dockerfile: deploy/api.Dockerfile }
+    image: catena-api:prod
+    network_mode: host
+    entrypoint: ["/usr/local/bin/migrate", "all"]
+    environment:
+      # Superuser is only needed for the first run (creates the database and roles).
+      # Remove DATABASE_URL_SUPERUSER from .env.prod afterwards; migrate then skips bootstrap.
+      DATABASE_URL_SUPERUSER: ${DATABASE_URL_SUPERUSER:-}
+      DATABASE_URL_MIGRATE: ${DATABASE_URL_MIGRATE:?set in .env.prod}
+      DATABASE_URL: ${DATABASE_URL:?set in .env.prod}
+    restart: "no"
+    <<: *hardening
+
+  api:
+    image: catena-api:prod
+    network_mode: host
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: 127.0.0.1:${CATENA_API_PORT:-8080}
+      PUBLIC_WEB_ORIGIN: https://${CATENA_DOMAIN:?set in .env.prod}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: ${DATABASE_URL}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?create a GitHub OAuth app}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?create a GitHub OAuth app}
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-20}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-40}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/api", "healthcheck"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+    <<: *hardening
+
+  web:
+    build: { context: ../web, dockerfile: ../deploy/web.Dockerfile }
+    image: catena-web:prod
+    network_mode: host
+    environment:
+      APP_ENV: production
+      HOSTNAME: 127.0.0.1
+      PORT: ${CATENA_WEB_PORT:-3000}
+      API_INTERNAL_URL: http://127.0.0.1:${CATENA_API_PORT:-8080}
+      PUBLIC_API_URL: https://${CATENA_DOMAIN}
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/signin').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    tmpfs: ["/app/.next/cache"]
+    restart: unless-stopped
+    <<: *hardening
+
+  caddy:
+    image: caddy:2-alpine
+    network_mode: host
+    environment:
+      CATENA_DOMAIN: ${CATENA_DOMAIN}
+      CATENA_API_PORT: ${CATENA_API_PORT:-8080}
+      CATENA_WEB_PORT: ${CATENA_WEB_PORT:-3000}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data       # certificates: keep this volume
+      - caddy_config:/config
+    depends_on:
+      web: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,7 +1,8 @@
 # Catena Audit. Run `make help` for targets.
-.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo
+.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo prod-env prod-up prod-down prod-logs prod-backup
 
 COMPOSE  := docker compose --env-file .env -f deploy/docker-compose.yml
+PROD     := docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml
 REDOCLY  := npx -y @redocly/cli@2.87.0
 GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
@@ -54,3 +55,21 @@ demo: ## Create an app, send events with the SDK, verify the chain
 
 tamper-demo: ## Edit a stored event as superuser and watch verify catch it
 	@./scripts/tamper-demo.sh
+
+# ---- Production on one VM with an existing PostgreSQL (ADR 0010, runbook "Deploy to the VM") ----
+
+prod-env: ## Create .env.prod with random role passwords
+	@./scripts/prod-env.sh
+
+prod-up: ## Build and start production (migrate, api, web, Caddy HTTPS)
+	@./scripts/prod-check.sh
+	$(PROD) up -d --build --wait
+
+prod-down: ## Stop production (data stays in PostgreSQL)
+	$(PROD) down
+
+prod-logs: ## Follow production logs
+	$(PROD) logs -f
+
+prod-backup: ## Dump the Catena database to /var/backups/catena
+	@./scripts/backup.sh

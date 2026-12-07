@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Refuses to deploy with placeholder or unsafe production settings.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ -f .env.prod ]] || { echo "No .env.prod. Run: make prod-env" >&2; exit 1; }
+problems=()
+grep -q "CHANGE_ME" .env.prod && problems+=("replace every CHANGE_ME in .env.prod")
+grep -q "GENERATED_" .env.prod && problems+=("role passwords not generated: recreate .env.prod with make prod-env")
+grep -Eq '^DEV_SESSION_TOKEN=.+' .env.prod && problems+=("remove DEV_SESSION_TOKEN (development only, ADR 0009)")
+if [[ "$(stat -c %a .env.prod 2>/dev/null || stat -f %Lp .env.prod)" != "600" ]]; then
+  problems+=("chmod 600 .env.prod (it holds database passwords)")
+fi
+if (( ${#problems[@]} )); then
+  printf 'Not deploying:\n' >&2
+  printf '  - %s\n' "${problems[@]}" >&2
+  exit 1
+fi

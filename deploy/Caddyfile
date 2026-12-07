@@ -1,0 +1,20 @@
+# One public domain, automatic HTTPS (Let's Encrypt).
+# Ingest goes straight to the API (ADR 0008); everything else goes to the
+# dashboard, which forwards its own /v1/* and /auth/* calls to the API.
+# /healthz, /readyz and /metrics are not reachable from outside.
+{$CATENA_DOMAIN} {
+	encode zstd gzip
+
+	handle /v1/events {
+		reverse_proxy 127.0.0.1:{$CATENA_API_PORT}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:{$CATENA_WEB_PORT}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
