@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mikekomari/catena-audit/internal/platform/db"
 )
@@ -108,6 +109,11 @@ func waitForDB(ctx context.Context, dsn string) error {
 		conn, err := pgx.Connect(ctx, dsn)
 		if err == nil {
 			return conn.Close(ctx)
+		}
+		// The server answered; bootstrap creates a missing database.
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "3D000" {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
