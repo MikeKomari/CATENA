@@ -381,7 +381,7 @@ paths:
       tags: [Keys]
       operationId: listKeys
       summary: List an environment's keys (never the full key)
-      description: Active keys first, then revoked, each group newest first.
+      description: Newest first. Revoked keys are included, with `revoked_at` set.
       security:
         - sessionCookie: []
       parameters:
