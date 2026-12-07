@@ -104,7 +104,9 @@ func (v Validated) OK() bool { return len(v.Errors) == 0 }
 
 type checker struct{ errs []httpx.FieldError }
 
-func (c *checker) add(field, msg string) { c.errs = append(c.errs, httpx.FieldError{Field: field, Message: msg}) }
+func (c *checker) add(field, msg string) {
+	c.errs = append(c.errs, httpx.FieldError{Field: field, Message: msg})
+}
 
 // str validates a string field. required=false allows nil (absent).
 func (c *checker) str(field string, v *string, required bool, maxLen int) string {
