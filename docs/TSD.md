@@ -93,7 +93,7 @@ See [erd.puml](architecture/erd.puml). Key rules:
 - Timestamps are formatted as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (always 6 fractional digits, UTC) so the string is identical whether computed at ingest or rebuilt from the database.
 - `hash = SHA-256(prev_hash_bytes || JCS(record))`, with JCS = RFC 8785 via `github.com/gowebpki/jcs`. Genesis `prev_hash` = 32 zero bytes.
 - Round-trip risk: `metadata` goes into `jsonb` and comes back re-serialised (key order, whitespace, number text may differ). JCS sorts keys and normalises numbers to IEEE-754 doubles, so both sides produce the same bytes. Phase 2 adds tests with tricky metadata (unicode, large and fractional numbers, nested objects, duplicate keys rejected at decode) that ingest, read back and verify.
-- Self-audit and dashboard test events use the same `chain.Append` function as HTTP ingest (internal call).
+- Self-audit and dashboard test events use the same `chain.Append` function as HTTP ingest (internal call). Self-audit events go to the workspace's own system app (`catena-audit` / `prod`), created together with the workspace.
 
 ### Verify ([seq-verify.puml](architecture/seq-verify.puml))
 
@@ -109,11 +109,11 @@ Walks the environment's events by `seq` in pages of 1000, checking seq continuit
 
 ### Dashboard test event and status
 
-`POST /v1/environments/{id}/test-event` appends an event with actor `{type: service, id: "catena-dashboard"}`, action `catena.test_event`, target `{type: environment, id: <env id>}`, through the chain code. `/status` returns `first_event_at`, `last_event_at` and `event_count`, counting all events; the dashboard labels the source so a test event is not mistaken for the app's first event (see open question 4).
+`POST /v1/environments/{id}/test-event` appends an event with actor `{type: service, id: "catena-dashboard"}`, action `catena.test_event`, target `{type: environment, id: <env id>}`, through the chain code. `/status` returns `first_event_at`, `last_event_at` and `event_count`, counting all events, plus `first_app_event_at`, which ignores dashboard test events. The waiting screen uses it to show "Test event received" separately from "First event from your app".
 
 ### Sessions
 
-- Session token: 32 random bytes, sent as cookie `catena_session`; only `SHA-256(token)` is stored. Absolute lifetime 7 days (OPEN QUESTION if you want shorter).
+- Session token: 32 random bytes, sent as cookie `catena_session`; only `SHA-256(token)` is stored. Absolute lifetime 7 days.
 - Cookie: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` unless `PUBLIC_WEB_ORIGIN` is `http://localhost...`.
 - State-changing requests (`POST`) on cookie routes must carry an `Origin` header equal to `PUBLIC_WEB_ORIGIN`, else `403`.
 - OAuth: `state` is a random value in a short-lived HttpOnly cookie, compared on callback. Scope `read:user` only.
@@ -175,10 +175,18 @@ Walks the environment's events by `seq` in pages of 1000, checking seq continuit
 
 See the [ADR index](adr/README.md).
 
+## Resolved design questions (2026-12-07)
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | Self-audit placement | One system app `catena-audit` with environment `prod` (kind `live`) **per workspace**, created with the workspace. It holds that workspace's sign-in, app, key-create and key-revoke events. Marked `is_system`; no keys can be created for it, so nothing outside the API can write to it. |
+| 2 | Conflict response shape | `POST /v1/events` returns `200` whenever the key and envelope are valid. Each event gets a status: `created`, `duplicate`, `conflict` (carries a 409 problem object) or `invalid` (carries a 422 problem object). |
+| 3 | Rate-limit defaults | 20 requests/second, burst 40, per key (`RATE_LIMIT_RPS`, `RATE_LIMIT_BURST`). Revisit once CHROMIQ/LEXI volume is known. |
+| 4 | Test event vs first event | `/status` counts all events and also returns `first_app_event_at` (first event whose actor is not `catena-dashboard`), so the waiting screen can show "Test event received" separately from "First event from your app". |
+| 5 | Go module path | Keep `github.com/mikekomari/catena-audit`; renaming the GitHub repo to `catena-audit` is the owner's call. |
+| 6 | Retention and session lifetime | Events are kept forever in v1 (deleting would break the chain). Sessions last 7 days. |
+
 ## Open questions
 
-1. **Self-audit placement.** The brief says one built-in system app "catena-audit" / environment "prod". Whose workspace owns it? Recommended: **one system app per workspace**, created with the workspace, holding that workspace's own sign-in / app / key events, so each owner sees their own trail and tenancy stays simple. Alternative: one global system workspace visible only to an operator (needs an operator concept that v1 lacks).
-2. **Conflict response shape.** A batch can mix `created`, `duplicate`, invalid and conflicting events. Recommended: always `200` with a per-event status (`created`, `duplicate`, `conflict` carrying a 409 problem object, `invalid` carrying a 422 problem object); a request whose single event conflicts also returns `200`. Alternative: return HTTP `409` when every event in the batch conflicts. To be fixed in the Phase 1 contract.
-3. **Rate-limit defaults.** Proposed 20 requests/second, burst 40, per key (up to 2,000 events/second at full batches). Depends on PRD open question 1.
-4. **Test event vs first event.** Proposed: status counts all events, and the waiting screen shows "Test event received" separately from "First event from your app" by checking the actor id. Alternative: exclude test events from `first_event_at`.
-5. **Go module path.** Using `github.com/mikekomari/catena-audit`; the GitHub repo is currently `MikeKomari/CATENA`. Rename the repo, or change the module path?
+1. Event volume for CHROMIQ and LEXI (PRD open question 1).
+2. Ingest latency, throughput per environment and verify time: measured in Phase 2.

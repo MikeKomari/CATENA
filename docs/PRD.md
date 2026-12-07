@@ -60,7 +60,7 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 | R-11 | Event list with filters (actor, action, target type/id, outcome, time range), cursor pagination, detail view with `seq` and hash. | Must |
 | R-12 | Setup snippet (SDK and curl), "Send test event", and a status screen that turns green on the first event. | Must |
 | R-13 | Rate limit per key, `429` with `Retry-After`. | Must |
-| R-14 | Self-audit: sign-in, app creation, key creation and key revocation are recorded through the same chain code. | Must |
+| R-14 | Self-audit: sign-in, app creation, key creation and key revocation are recorded through the same chain code, in a per-workspace system app `catena-audit` / `prod`. | Must |
 | R-15 | TypeScript SDK: non-blocking `record()`, batching, retries with backoff, bounded queue with `onDrop`, `flush()`. Refuses to run in a browser. | Must |
 | R-16 | Cross-workspace access returns `404`. | Must |
 | R-17 | `/healthz`, `/readyz`, `/metrics` with the named metrics. | Must |
@@ -90,5 +90,4 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 ## Open questions
 
 1. **Volume:** expected events per day and peak events per second for CHROMIQ and LEXI. Drives the rate-limit defaults and whether the per-environment serialized chain ([ADR 0003](adr/0003-postgres-with-own-hash-chain.md)) is enough.
-2. **Retention:** v1 keeps every event forever (deleting would break the chain). Is there a retention requirement?
-3. **Self-audit visibility:** see the TSD open questions.
+2. Resolved: v1 keeps every event forever (deleting would break the chain). Self-audit events live in a per-workspace system app (see the TSD).
