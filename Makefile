@@ -1,13 +1,56 @@
-# Catena Audit. Targets are filled in as each phase lands.
-.PHONY: up down migrate test lint lint-api demo tamper-demo
+# Catena Audit. Run `make help` for targets.
+.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo
 
-REDOCLY := npx -y @redocly/cli@2.87.0
+COMPOSE  := docker compose --env-file .env -f deploy/docker-compose.yml
+REDOCLY  := npx -y @redocly/cli@2.87.0
+GOLANGCI := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
-up:          ; @echo "make up: not implemented yet (Phase 6)"; exit 1
-down:        ; @echo "make down: not implemented yet (Phase 6)"; exit 1
-migrate:     ; @echo "make migrate: not implemented yet (Phase 2)"; exit 1
-test:        ; go test ./...
-lint:        lint-api
-lint-api:    ; $(REDOCLY) lint
-demo:        ; @echo "make demo: not implemented yet (Phase 6)"; exit 1
-tamper-demo: ; @echo "make tamper-demo: not implemented yet (Phase 6)"; exit 1
+help:
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
+
+up: ## Build and start the stack; creates .env on first run
+	@./scripts/init-env.sh
+	$(COMPOSE) up -d --build --wait
+	@echo "Dashboard: http://localhost:$${WEB_PORT:-3000}"
+
+down: ## Stop the stack (keeps data)
+	$(COMPOSE) down
+
+clean: ## Stop the stack and delete its data
+	$(COMPOSE) down -v
+
+logs: ## Follow logs
+	$(COMPOSE) logs -f
+
+migrate: ## Create roles and apply migrations
+	@./scripts/init-env.sh
+	$(COMPOSE) run --rm --build migrate
+
+test: test-go test-sdk ## Run all tests
+
+test-go: ## Go unit and integration tests (Docker needed for PostgreSQL)
+	go test -race ./...
+
+test-sdk: ## SDK unit tests
+	cd sdk/ts && npm ci --no-audit --no-fund && npm test
+
+lint: lint-go lint-api lint-web lint-sdk ## Run all linters
+
+lint-go:
+	go vet ./...
+	$(GOLANGCI) run ./...
+
+lint-api: ## Lint the OpenAPI contract
+	$(REDOCLY) lint
+
+lint-web:
+	cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck
+
+lint-sdk:
+	cd sdk/ts && npm ci --no-audit --no-fund && npm run typecheck
+
+demo: ## Create an app, send events with the SDK, verify the chain
+	@./scripts/demo.sh
+
+tamper-demo: ## Edit a stored event as superuser and watch verify catch it
+	@./scripts/tamper-demo.sh
