@@ -8,7 +8,9 @@
     "build": "next build",
     "start": "next start -p 3000",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "docs:gen": "node scripts/gen-integrate.mjs",
+    "docs:check": "node scripts/gen-integrate.mjs --check"
   },
   "dependencies": {
     "next": "16.5.0",
