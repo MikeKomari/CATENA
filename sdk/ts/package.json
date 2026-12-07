@@ -2,9 +2,19 @@
   "name": "@mikekomari/catena",
   "version": "0.1.0",
   "description": "Node.js client for Catena Audit: send tamper-evident audit events from your backend.",
-  "type": "module",
+  "keywords": [
+    "audit",
+    "audit-log",
+    "tamper-evident",
+    "hash-chain",
+    "nextjs",
+    "vercel"
+  ],
   "license": "UNLICENSED",
-  "engines": { "node": ">=20" },
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -14,13 +24,20 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^22",

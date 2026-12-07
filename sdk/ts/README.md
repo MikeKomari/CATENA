@@ -36,6 +36,39 @@ audit.record({
 
 `record()` returns at once and never throws. The SDK fills in `event_id` (UUID v7) and `occurred_at` (now).
 
+## Next.js on Vercel
+
+Serverless functions freeze as soon as the response is sent, so queued events must be flushed with `after()`. Create the client lazily, so `next build` works without the key:
+
+```ts
+// lib/audit.ts
+import "server-only";
+import { after } from "next/server";
+import { createAuditClient, type AuditClient, type AuditEventInput } from "@mikekomari/catena";
+
+let client: AuditClient | null | undefined;
+
+function getClient(): AuditClient | null {
+  if (client !== undefined) return client;
+  try {
+    client = createAuditClient({ apiKey: process.env.CATENA_API_KEY ?? "", endpoint: process.env.CATENA_ENDPOINT ?? "" });
+  } catch (err) {
+    console.error(`[audit] disabled: ${(err as Error).message}`);
+    client = null;
+  }
+  return client;
+}
+
+export function recordAudit(event: AuditEventInput): void {
+  const audit = getClient();
+  if (!audit) return;
+  audit.record(event);
+  after(() => audit.flush({ timeoutMs: 5000 }));
+}
+```
+
+Call `recordAudit(...)` from server actions, route handlers or server components, never from client components, and not on the Edge runtime. Your Catena dashboard has the full guide at `/docs`, and a ready-made prompt for AI coding assistants on each environment's setup screen.
+
 ## What it does for you
 
 | Behaviour | Default | Option |
