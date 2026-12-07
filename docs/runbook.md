@@ -22,6 +22,16 @@ make demo
 
 `make demo` creates a demo app, sends four events through the SDK and fails unless verify returns ok.
 
+## Publish the SDK
+
+The SDK is published to public npm as `@mikekomari/catena` from the owner's npm account. Bump `version` in `sdk/ts/package.json`, then:
+
+```bash
+cd sdk/ts && npm login && npm publish
+```
+
+`npm publish` runs the type check and tests first and publishes with public access. Confirm with `npm view @mikekomari/catena version`.
+
 ## Back up
 
 ```bash

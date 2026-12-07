@@ -48,6 +48,7 @@ audit.record({ actor: { type: "user", id: "usr_42" }, action: "user.login", targ
 
 | Doc | What it answers |
 |---|---|
+| [Integrate](docs/integrate.md) | How to add Catena to your app (Next.js on Vercel), with a prompt for AI coding assistants |
 | [PRD](docs/PRD.md) | What we're building and why |
 | [TSD](docs/TSD.md) | How it's built |
 | [ADRs](docs/adr/README.md) | Why we chose X over Y |

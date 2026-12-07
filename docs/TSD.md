@@ -35,6 +35,7 @@ The API is a modular monolith: one process, with packages separated by responsib
 | HTTP layer | Router, handlers, problem responses, metrics | Go, chi, Prometheus client | `internal/httpapi`, `internal/httpx`, `internal/metrics` |
 | DB platform | pgx pool, transactions, sqlc output | Go, pgx v5, sqlc | `internal/platform/db`, `db/queries` |
 | Dashboard | Screens, same-origin proxy, dev cookie injection | Next.js App Router, TypeScript | `web/` |
+| Integration guide | One source for the `/docs` page, the setup-screen tabs (AI prompt, Next.js, Node.js, curl), `/llms.txt` for AI assistants, and the generated `docs/integrate.md` (CI fails if it drifts) | TypeScript | `web/src/lib/integration.ts` |
 | SDK | Batching, retry, bounded queue client (`@mikekomari/catena`), no runtime dependencies | TypeScript (Node 20+ only) | `sdk/ts` |
 | Example | Sends realistic events with the SDK | Node | `examples/node-sample` |
 | Deploy | Compose stack, Dockerfiles, env bootstrap, demos | Docker Compose, Make, Bash | `deploy/`, `scripts/`, `Makefile` |
