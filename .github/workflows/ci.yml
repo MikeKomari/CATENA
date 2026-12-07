@@ -55,6 +55,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run typecheck
+      - name: docs/integrate.md matches its source
+        run: npm run docs:check
       - run: npm run build
 
   sdk:

@@ -44,7 +44,7 @@ lint-api: ## Lint the OpenAPI contract
 	$(REDOCLY) lint
 
 lint-web:
-	cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck
+	cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm run docs:check
 
 lint-sdk:
 	cd sdk/ts && npm ci --no-audit --no-fund && npm run typecheck
