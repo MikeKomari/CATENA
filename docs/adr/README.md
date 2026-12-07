@@ -13,3 +13,4 @@ Each record explains one decision: the problem, what we chose, what we rejected 
 | [0007](0007-github-oauth-sign-in.md) | Dashboard sign-in with GitHub OAuth, no passwords | Accepted | 2026-12-07 |
 | [0008](0008-same-origin-dashboard-proxy.md) | The dashboard calls the API through a same-origin proxy | Accepted | 2026-12-07 |
 | [0009](0009-static-dev-session-token.md) | A static dev session token replaces GitHub sign-in during local development | Accepted | 2026-12-07 |
+| [0010](0010-single-vm-with-host-postgres.md) | Production runs on the owner's VM, using its PostgreSQL 16, behind Caddy | Proposed | 2026-12-07 |
