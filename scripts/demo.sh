@@ -22,7 +22,7 @@ if [[ ! -f sdk/ts/dist/index.js ]]; then
   (cd sdk/ts && npm ci --no-audit --no-fund --silent && npm run build --silent)
 fi
 (cd examples/node-sample && npm install --no-audit --no-fund --silent >/dev/null &&
-  CATENA_API_KEY="$key" CATENA_ENDPOINT="${PUBLIC_API_URL:-$WEB}" node index.mjs)
+  CATENA_API_KEY="$key" CATENA_ENDPOINT="${PUBLIC_API_URL:-http://localhost:8080}" node index.mjs)
 
 echo "Events (newest first):"
 call "$WEB/v1/environments/$env_id/events?limit=10" |

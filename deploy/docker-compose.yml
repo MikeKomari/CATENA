@@ -46,7 +46,7 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
     ports:
-      - "127.0.0.1:8080:8080"   # health and /metrics for the operator; apps use the web origin
+      - "127.0.0.1:8080:8080"   # ingest, health and /metrics; put a TLS reverse proxy in front to expose it
     healthcheck:
       test: ["CMD", "/usr/local/bin/api", "healthcheck"]
       interval: 3s
@@ -63,7 +63,7 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       API_INTERNAL_URL: http://api:8080
-      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
       DEV_SESSION_TOKEN: ${DEV_SESSION_TOKEN:-}
     depends_on:
       api: { condition: service_healthy }

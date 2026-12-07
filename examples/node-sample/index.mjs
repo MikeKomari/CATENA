@@ -1,11 +1,11 @@
 // Sends a short, realistic session to Catena Audit: a failed and a successful
 // sign-in, a settings change and a delete.
 //
-//   CATENA_API_KEY=ctn_test_… CATENA_ENDPOINT=http://localhost:3000 npm start
+//   CATENA_API_KEY=ctn_test_… CATENA_ENDPOINT=http://localhost:8080 npm start
 import { createAuditClient } from "@mikekomari/catena";
 
 const apiKey = process.env.CATENA_API_KEY;
-const endpoint = process.env.CATENA_ENDPOINT ?? "http://localhost:3000";
+const endpoint = process.env.CATENA_ENDPOINT ?? "http://localhost:8080";
 if (!apiKey) {
   console.error("Set CATENA_API_KEY to the key shown when you created the environment.");
   process.exit(1);
