@@ -1,0 +1,23 @@
+# Failure modes
+
+What can break in Catena Audit, how we notice, and what happens next. Status: **design** (Phase 0); detection signals listed here are planned and will be checked against the code in Phase 6.
+
+| Component | Failure | How we detect it | What users see | What happens automatically | What a human does |
+|---|---|---|---|---|---|
+| PostgreSQL | Down or unreachable | `/readyz` returns 503; ingest 5xx in logs; `catena_ingest_duration_seconds` errors | Ingest returns 503; dashboard shows errors | SDK retries with backoff and keeps events in its bounded queue; oldest dropped when full (`onDrop`) | [Database down](runbook.md#database-down) |
+| PostgreSQL | Disk full | Insert errors in logs; `/readyz` may still pass | Ingest 5xx | SDK retries | [Disk full](runbook.md#disk-full) |
+| PostgreSQL | Slow / lock contention on one environment's chain head | p95 of `catena_ingest_duration_seconds` rises | Slower ingest for that environment only | Requests wait for the lock; other environments unaffected | [Slow ingest](runbook.md#slow-ingest) |
+| Chain | Stored event edited or deleted outside the API | Verify returns `ok: false`; `catena_chain_verify_failures_total` increments | Red "Broken at seq N" in the dashboard | Nothing; data is not auto-repaired | [Chain verification fails](runbook.md#chain-verification-fails) |
+| API | Process crash or restart | `/healthz` fails; container restarts in Compose | Brief 502 from the dashboard proxy; ingest connection errors | Compose restart policy restarts it; SDK retries; in-flight batch transactions roll back (no partial chain writes) | [API down](runbook.md#api-down) |
+| API | Bad deploy (new image misbehaves) | Error rate in logs, `/readyz`, failed CI smoke | Errors on some or all endpoints | None | [Roll back](runbook.md#roll-back) |
+| API | Out of memory | Container OOM-killed, restarts | As crash | Restart | [API down](runbook.md#api-down) |
+| API | Rate limit hit by a busy app | `catena_rate_limited_total`; `429` responses | App's SDK slows down | SDK honours `Retry-After` and retries | [Rate limited](runbook.md#rate-limited) |
+| Migrations | Migration fails | `migrate` container exits non-zero; `api` does not start (depends on it) | Stack does not come up | None | [Migration failed](runbook.md#migration-failed) |
+| GitHub OAuth | GitHub down or slow | Callback errors in logs | New sign-ins fail; existing sessions keep working | None | [Sign-in fails](runbook.md#sign-in-fails) |
+| Secrets | `GITHUB_CLIENT_SECRET` missing or wrong | API refuses to start in production; callback errors otherwise | Sign-in fails | Startup check | [Sign-in fails](runbook.md#sign-in-fails) |
+| Secrets | API key leaked | gitleaks in CI (for repo leaks); otherwise none yet | Unexpected events in an environment | Rate limit caps the damage; key is write-only and environment-scoped | [Key leaked](runbook.md#key-leaked) |
+| Secrets | `DEV_SESSION_TOKEN` set in production | API and web refuse to start | Stack does not come up | Startup check | Remove the variable and restart |
+| SDK (client side) | App process crashes with queued events | none yet (v1 has no heartbeat) | Missing events | None; accepted v1 risk | Outbox SDK is the later fix |
+| Dashboard | `web` down | Browser cannot load the page | Dashboard unavailable; ingest unaffected | Compose restart | [Web down](runbook.md#web-down) |
+
+**Gaps (no detection yet):** no alerting stack ships with v1; client-side event loss is invisible to the server; a leaked key that is not committed to a repo is only noticed by unexpected events.
