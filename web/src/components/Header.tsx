@@ -12,7 +12,11 @@ export function Header() {
   }, []);
   return (
     <header className="top">
-      <Link href="/apps" className="brand">Catena Audit</Link>
+      <nav className="nav" aria-label="Main">
+        <Link href="/apps" className="brand">Catena Audit</Link>
+        <Link href="/apps">Apps</Link>
+        <Link href="/docs">Docs</Link>
+      </nav>
       {me && (
         <div className="who">
           <span>{me.user.login}</span>

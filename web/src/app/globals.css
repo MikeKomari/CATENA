@@ -115,3 +115,21 @@ dl.kv dd { margin: 0; word-break: break-all; }
 .filters input, .filters select { width: 100%; }
 .empty { padding: 28px; text-align: center; color: var(--muted); }
 .error { color: var(--bad); }
+
+/* Integration guide (/docs) */
+header.top .nav { display: flex; gap: 16px; align-items: center; }
+header.top .nav a { color: var(--muted); text-decoration: none; font-size: 14px; }
+header.top .nav a:hover { color: var(--text); }
+.doc { max-width: 820px; }
+.doc p, .doc li { line-height: 1.55; }
+.doc p code, .doc li code, .doc td code { background: #eef1f6; padding: 1px 5px; border-radius: 4px; }
+.doc section { scroll-margin-top: 16px; }
+.doc .card.ai { margin: 20px 0; }
+.doc .card.ai h2 { margin-top: 0; }
+.doc details { margin-top: 12px; }
+.doc .toc ul { columns: 2; list-style: none; padding-left: 0; font-size: 14px; line-height: 1.8; }
+.snippet { margin: 12px 0; }
+.snippet figcaption { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+pre.code.wrap { white-space: pre-wrap; word-break: break-word; }
+pre.snippet-scroll { max-height: 420px; overflow: auto; }
+.tabpanel > .hint + pre + .copy { top: 36px; }
