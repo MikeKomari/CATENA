@@ -10,6 +10,7 @@ entity users {
   * login : text
   name : text
   avatar_url : text
+  * is_dev : boolean <<at most one true; github_id required otherwise>>
   * created_at : timestamptz
 }
 entity workspaces {

@@ -16,15 +16,16 @@ rectangle "Catena Audit" #E8F0FE {
 }
 
 owner --> web : pages + /v1/*, /auth/*\n(HTTPS, session cookie)
-web --> api : same-origin proxy\n(rewrites /v1/*, /auth/*; HTTP)
+web --> api : same-origin proxy (proxy.ts)\nforwards /v1/*, /auth/* (HTTP)
 app --> api : POST /v1/events\n(HTTPS, Bearer API key)
 api --> db : SQL as catena_app\n(INSERT/SELECT events only)
-migrate --> db : DDL as catena_owner\n(runs before api starts)
+migrate --> db : creates roles (superuser),\nDDL as catena_owner\n(runs before api starts)
 api --> github : code exchange, user lookup\n(OAuth 2.0, HTTPS)
-prom --> api : GET /metrics\n(HTTP)
+prom --> api : GET /metrics\n(HTTP, port 8080 only)
 
 legend right
   Blue boundary = Catena Audit deployables (Docker Compose services).
   Ingest goes straight to api; the dashboard goes through web.
+  Compose publishes api on 127.0.0.1:8080; production adds a TLS proxy.
 endlegend
 @enduml

@@ -8,7 +8,6 @@ participant "api: chain" as chain
 database "PostgreSQL" as db
 
 app -> mw : POST /v1/events\nAuthorization: Bearer ctn_live_...
-mw -> mw : body > limit? -> 413
 mw -> db : SELECT key by SHA-256(key)\nwhere revoked_at is null
 alt unknown or revoked
   mw --> app : 401 problem+json
@@ -18,6 +17,7 @@ alt bucket empty
   mw --> app : 429 + Retry-After
 end
 mw -> ing : environment_id from the key\n(body identifiers ignored)
+ing -> ing : Content-Type not JSON -> 415\nbody > 3.5 MB -> 413; bad envelope -> 400
 ing -> ing : strict decode + validate each event\n(invalid -> per-event error, not stored)
 ing -> chain : append(valid events)
 chain -> db : BEGIN
@@ -35,6 +35,7 @@ loop each valid event
 end
 chain -> db : UPDATE chain_heads SET seq, head_hash
 chain -> db : COMMIT
+note right of chain : any database error: ROLLBACK,\nwhole batch -> 503
 chain --> ing : per-event results
 ing -> db : UPDATE api_keys.last_used_at\n(at most once per minute)
 ing --> app : 200 {results: [{event_id, status, seq}]}

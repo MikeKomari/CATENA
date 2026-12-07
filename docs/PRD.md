@@ -22,7 +22,7 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 | Limited blast radius of a leaked key | What a stolen key can do | Write events to one environment only; no reads; revocable in one click |
 | Tamper evidence | Verify detects a direct database edit | 100% of tampered rows in the tamper test; reports the exact `seq` |
 | No silent loss at the API | Accepted events lost by the server | 0 (an event acknowledged `created` is committed) |
-| Ingest latency | p95 of `catena_ingest_duration_seconds` | OPEN QUESTION: set after the Phase 2 load test |
+| Ingest latency | p95 of `catena_ingest_duration_seconds` | OPEN QUESTION: owner to set. Measured baseline: p95 40 ms per 100-event batch, one writer, local stack (see TSD) |
 | Volume | Events per day across CHROMIQ and LEXI | OPEN QUESTION: expected events/day and peak events/second per app |
 
 ## Scope
@@ -77,15 +77,15 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 
 ## Release plan
 
-| Phase | Delivers | Gate |
-|---|---|---|
-| 0 | Design docs (this set) | Owner approval |
-| 1 | `api/openapi.yaml`, linted | Owner approval |
-| 2 | Migrations, roles, keys, ingest, chain, rate limit, self-audit, metrics, tests | Tests green |
-| 3 | Sessions (dev token first, GitHub OAuth last), dashboard API, tests | Tests green |
-| 4 | Dashboard screens | Manual walkthrough |
-| 5 | SDK and example app | SDK tests green |
-| 6 | Compose, CI, demos, docs refresh, final report | Owner approval |
+| Phase | Delivers | Gate | State |
+|---|---|---|---|
+| 0 | Design docs (this set) | Owner approval | Done |
+| 1 | `api/openapi.yaml`, linted | Owner approval | Done |
+| 2 | Migrations, roles, keys, ingest, chain, rate limit, self-audit, metrics, tests | Tests green | Done |
+| 3 | Sessions (dev token first, GitHub OAuth last), dashboard API, tests | Tests green | Done |
+| 4 | Dashboard screens | Manual walkthrough | Done |
+| 5 | SDK and example app | SDK tests green | Done |
+| 6 | Compose, CI, demos, docs refresh, final report | Owner approval | Built; awaiting owner review |
 
 ## Open questions
 

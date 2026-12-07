@@ -1,20 +1,52 @@
 # Runbook
 
-What to do when Catena Audit misbehaves. Status: **design** (Phase 0). Commands that depend on later phases are marked *(Phase N)*; this page is re-checked against the code in Phase 6. Placeholders look like `<env_id>`.
+What to do when Catena Audit misbehaves. Every command runs from the repo root and was checked against the v1 code. Placeholders look like `<env_id>`. Compose commands pass `--env-file .env` because the compose file lives in `deploy/` and needs the passwords from the root `.env`.
 
 ## Deploy
-
-*(Phase 6)* From the repo root, with `.env` filled in from `.env.example`:
 
 ```bash
 make up
 ```
 
-`make up` builds the images, starts `postgres`, runs `migrate` to completion, then starts `api` and `web`. Confirm:
+On first run this creates `.env` from `.env.example` with random database passwords and a dev session token. For production, edit `.env` first: `APP_ENV=production`, an `https` `PUBLIC_WEB_ORIGIN`, GitHub OAuth credentials, and an empty `DEV_SESSION_TOKEN` (the API and dashboard refuse to start otherwise).
+
+`make up` builds the images, starts `postgres`, runs `migrate` to completion, then starts `api` and `web`, and returns when all are healthy. Confirm:
 
 ```bash
 curl -fsS http://localhost:8080/readyz
 ```
+
+```bash
+make demo
+```
+
+`make demo` creates a demo app, sends four events through the SDK and fails unless verify returns ok.
+
+## Back up
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres pg_dump -U postgres -Fc catena > catena-$(date +%F).dump
+```
+
+To restore onto a fresh volume: start only PostgreSQL, create the roles, load the dump, then start the rest. The dump carries the schema version, so `migrate` does nothing on top of it.
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml up -d --wait postgres
+```
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml run --rm --entrypoint /usr/local/bin/migrate migrate bootstrap
+```
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml exec -T postgres pg_restore -U postgres -d catena < <backup-file>.dump
+```
+
+```bash
+make up
+```
+
+Then run "Verify chain" for each environment.
 
 ## Roll back
 
@@ -25,49 +57,57 @@ curl -fsS http://localhost:8080/readyz
 ## Database down
 
 - **Symptom:** `/readyz` returns 503; ingest returns 503.
-- **Check:** `docker compose -f deploy/docker-compose.yml ps postgres` and `docker compose -f deploy/docker-compose.yml logs --tail=100 postgres`.
-- **Fix:** `docker compose -f deploy/docker-compose.yml up -d postgres`; the API reconnects on its own (pgx pool).
+- **Check:** `docker compose --env-file .env -f deploy/docker-compose.yml ps postgres` and `docker compose --env-file .env -f deploy/docker-compose.yml logs --tail=100 postgres`.
+- **Fix:** `docker compose --env-file .env -f deploy/docker-compose.yml up -d postgres`; the API reconnects on its own (pgx pool). Apps' SDKs keep retrying and replay their queues; idempotency stops double writes.
 - **Roll back if the fix fails:** restore from the latest backup (`pg_dump` output) into a fresh volume, then run "Verify chain" for each environment.
 - **Escalate to:** owner (single operator in v1).
 
 ## Disk full
 
 - **Symptom:** inserts fail with "No space left on device" in PostgreSQL logs.
-- **Check:** `docker system df` and `docker compose -f deploy/docker-compose.yml exec postgres df -h /var/lib/postgresql/data`.
+- **Check:** `docker system df` and `docker compose --env-file .env -f deploy/docker-compose.yml exec postgres df -h /var/lib/postgresql/data`.
 - **Fix:** free host disk or grow the volume. Never delete rows from `events`; it breaks the chain and the trigger blocks it.
 - **Escalate to:** owner.
 
 ## Slow ingest
 
 - **Symptom:** p95 of `catena_ingest_duration_seconds` rises.
-- **Check:** `curl -s http://localhost:8080/metrics | grep catena_ingest_duration`; in psql, `SELECT pid, wait_event, query FROM pg_stat_activity WHERE datname = 'catena';` for lock waits on `chain_heads`.
+- **Check:** `curl -s http://localhost:8080/metrics | grep catena_ingest_duration`; open psql with `docker compose --env-file .env -f deploy/docker-compose.yml exec postgres psql -U postgres -d catena`; in psql, `SELECT pid, wait_event, query FROM pg_stat_activity WHERE datname = 'catena';` for lock waits on `chain_heads`.
 - **Fix:** one environment is saturating its chain lock: ask that app to send larger batches (fewer transactions). If it persists, record the measured ceiling in the TSD and revisit ADR 0003.
 
 ## Chain verification fails
 
 - **Symptom:** "Verify chain" shows "Broken at seq N"; `catena_chain_verify_failures_total` increased.
-- **Check:** `curl --cookie "catena_session=<token>" http://localhost:8080/v1/environments/<env_id>/chain/verify` and inspect the event at that `seq` in psql.
+- **Check:** re-run "Verify chain" on the environment's Events page (or `curl --cookie "catena_session=<token>" http://localhost:3000/v1/environments/<env_id>/chain/verify`), then inspect the event at that `seq` in psql: `SELECT * FROM events WHERE environment_id = '<env_id>' AND seq = <N>;`. `make tamper-demo` shows what this looks like.
 - **Fix:** treat as a security incident. Do not "repair" the row. Preserve a `pg_dump`, find who had database superuser access, compare against backups to see what changed.
 - **Escalate to:** owner; write a postmortem.
 
 ## API down
 
-- **Symptom:** `/healthz` fails; dashboard returns 502.
-- **Check:** `docker compose -f deploy/docker-compose.yml logs --tail=200 api`.
-- **Fix:** `docker compose -f deploy/docker-compose.yml restart api`. If it fails at startup, read the config error it prints (missing env var, `DEV_SESSION_TOKEN` in production).
+- **Symptom:** `/healthz` fails; ingest connections fail; the dashboard returns 5xx.
+- **Check:** `docker compose --env-file .env -f deploy/docker-compose.yml logs --tail=200 api`.
+- **Fix:** `docker compose --env-file .env -f deploy/docker-compose.yml restart api`. If it fails at startup, read the config error it prints (missing env var, `DEV_SESSION_TOKEN` in production).
 - **Roll back if the fix fails:** [Roll back](#roll-back).
 
 ## Rate limited
 
 - **Symptom:** an app sees `429`; `catena_rate_limited_total` increases.
-- **Check:** request logs filtered by `key_id`.
+- **Check:** the metric is not split by key, and logs do not carry the key id (a known gap). Look at "Last used" on each environment's Keys page to find the busy key.
 - **Fix:** if traffic is legitimate, raise `RATE_LIMIT_RPS` / `RATE_LIMIT_BURST` and restart the API. If not, revoke the key.
 
 ## Migration failed
 
 - **Symptom:** `migrate` exits non-zero; `api` does not start.
-- **Check:** `docker compose -f deploy/docker-compose.yml logs migrate`.
-- **Fix:** fix the migration and re-run `make migrate`. If golang-migrate reports a dirty version, inspect what applied, fix by hand, then force the version with the `migrate` binary *(Phase 2: exact flag documented then)*.
+- **Check:** `docker compose --env-file .env -f deploy/docker-compose.yml logs migrate`.
+- **Fix:** fix the migration and re-run `make migrate`. If golang-migrate reports a dirty version, inspect what applied, fix by hand, then mark the version as applied:
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml run --rm --entrypoint /usr/local/bin/migrate migrate version
+```
+
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml run --rm --entrypoint /usr/local/bin/migrate migrate force <version>
+```
 
 ## Sign-in fails
 
@@ -83,9 +123,9 @@ curl -fsS http://localhost:8080/readyz
 
 ## Web down
 
-- **Symptom:** dashboard does not load; ingest still works.
-- **Check:** `docker compose -f deploy/docker-compose.yml logs --tail=100 web`.
-- **Fix:** `docker compose -f deploy/docker-compose.yml restart web`.
+- **Symptom:** dashboard does not load; ingest still works (apps call the API directly).
+- **Check:** `docker compose --env-file .env -f deploy/docker-compose.yml logs --tail=100 web`.
+- **Fix:** `docker compose --env-file .env -f deploy/docker-compose.yml restart web`.
 
 ## Suggested alerts (not shipped in v1)
 
@@ -93,5 +133,5 @@ curl -fsS http://localhost:8080/readyz
 |---|---|
 | API not ready | `/readyz` failing for 2 minutes |
 | Chain broken | `increase(catena_chain_verify_failures_total[1h]) > 0` |
-| Ingest slow | p95 `catena_ingest_duration_seconds` above the Phase 2 baseline × 3 for 10 minutes |
+| Ingest slow | p95 `catena_ingest_duration_seconds` above 120 ms (3 × the measured 40 ms single-writer baseline) for 10 minutes |
 | Heavy rejection | `rate(catena_events_rejected_total[5m])` above a threshold set after launch |

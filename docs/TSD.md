@@ -2,7 +2,7 @@
 
 This document explains how Catena Audit is built. Apps send audit events to a Go API, which stores each one in PostgreSQL and links it to the previous event with a SHA-256 hash, separately for every app environment. A Next.js dashboard lets the app owner create apps and keys, browse events and re-check the hashes. The product side is in the [PRD](PRD.md); the reasons behind each choice are in the [ADRs](adr/README.md).
 
-Status: **design, Phase 0**. Nothing below is implemented yet; numbers marked OPEN QUESTION are measured in later phases.
+Status: **v1 implemented** (2026-12-07). Numbers below were measured once on a local Docker Compose stack; treat them as a baseline, not a guarantee.
 
 ## Scope and non-goals
 
@@ -11,7 +11,9 @@ In scope: everything in the PRD's v1 scope. Non-goals: everything in the PRD's o
 ## Architecture
 
 - **L0, context** ([L0-context.puml](architecture/L0-context.puml)): owners use the dashboard; client apps push events; GitHub handles sign-in; Prometheus scrapes metrics.
-- **L1, containers** ([L1-containers.puml](architecture/L1-containers.puml)): `web` (Next.js, port 3000) proxies `/v1/*` and `/auth/*` to `api` (Go, port 8080) on the same origin ([ADR 0008](adr/0008-same-origin-dashboard-proxy.md)). Client apps call `api` directly for ingest. `migrate` is a separate one-shot binary that applies schema changes before `api` starts. One PostgreSQL 17 database holds all data.
+- **L1, containers** ([L1-containers.puml](architecture/L1-containers.puml)): `web` (Next.js, port 3000) proxies `/v1/*` and `/auth/*` to `api` (Go, port 8080) on the same origin ([ADR 0008](adr/0008-same-origin-dashboard-proxy.md)). Client apps call `api` directly for ingest (`PUBLIC_API_URL`, shown in the setup snippets). Compose publishes `api` on `127.0.0.1:8080` only; a real deployment puts a TLS reverse proxy in front. The dashboard origin also forwards `/v1/events`, so a single-origin setup works too, at about +8 ms p50 per batch (measured below). `migrate` is a separate one-shot binary that creates the database roles and applies schema changes before `api` starts.
+
+The forwarding is done by `web/src/proxy.ts` (Next.js 16's renamed middleware) with `NextResponse.rewrite`, reading `API_INTERNAL_URL` at runtime. This is the mechanism ADR 0008 chose (Next.js forwarding `/v1/*` and `/auth/*`), placed in the proxy file instead of `next.config` rewrites so the API address is not baked in at build time. One PostgreSQL 17 database holds all data.
 
 The API is a modular monolith: one process, with packages separated by responsibility and dependencies pointing inward (HTTP handlers → use cases → storage).
 
@@ -29,10 +31,14 @@ The API is a modular monolith: one process, with packages separated by responsib
 | Chain | Canonical JSON, hashing, append under lock, verify | Go, `gowebpki/jcs` | `internal/chain` |
 | Query | Event search, status, workspace scoping | Go, sqlc | `internal/query` |
 | Rate limit | Token bucket per key, in memory | Go, `x/time/rate` | `internal/ratelimit` |
+| Manage | App, environment and key changes, test event, self-audit | Go | `internal/manage`, `internal/account`, `internal/audit` |
+| HTTP layer | Router, handlers, problem responses, metrics | Go, chi, Prometheus client | `internal/httpapi`, `internal/httpx`, `internal/metrics` |
 | DB platform | pgx pool, transactions, sqlc output | Go, pgx v5, sqlc | `internal/platform/db`, `db/queries` |
 | Dashboard | Screens, same-origin proxy, dev cookie injection | Next.js App Router, TypeScript | `web/` |
-| SDK | Batching, retry, bounded queue client | TypeScript (Node only) | `sdk/ts` |
+| SDK | Batching, retry, bounded queue client (`@mikekomari/catena`), no runtime dependencies | TypeScript (Node 20+ only) | `sdk/ts` |
 | Example | Sends realistic events with the SDK | Node | `examples/node-sample` |
+| Deploy | Compose stack, Dockerfiles, env bootstrap, demos | Docker Compose, Make, Bash | `deploy/`, `scripts/`, `Makefile` |
+| CI | Lint, tests, secret scan, end-to-end | GitHub Actions | `.github/workflows/ci.yml` |
 
 ## Data model
 
@@ -45,7 +51,7 @@ See [erd.puml](architecture/erd.puml). Key rules:
 
 | Role | Used by | Rights on `events` | Other tables |
 |---|---|---|---|
-| `postgres` (superuser) | Init script only; tamper demo and tests | All (trigger still fires; tamper demo disables it explicitly) | All |
+| `postgres` (superuser) | `migrate bootstrap` (creates the two roles below); tamper demo and tests | All (trigger still fires; tamper demo disables it explicitly) | All |
 | `catena_owner` | `migrate` | Owner (DDL) | Owner |
 | `catena_app` | `api` (ingest and dashboard) | `INSERT`, `SELECT` only | `SELECT`/`INSERT`/`UPDATE` as needed; `DELETE` only on `sessions` |
 
@@ -53,7 +59,7 @@ See [erd.puml](architecture/erd.puml). Key rules:
 
 ## API contract
 
-`api/openapi.yaml` (OpenAPI 3.1) is the source of truth and is written in Phase 1, before any handler. Errors use `application/problem+json` (RFC 9457). Lists use opaque cursor pagination (`cursor`, `limit`, response `next_cursor`). Endpoint list: see the build brief, mirrored in the contract.
+`api/openapi.yaml` (OpenAPI 3.1, 21 operations) is the source of truth; every handler was written after its entry. Lint: `make lint-api` (Redocly; deliberate exceptions in `.redocly.lint-ignore.yaml`). Errors use `application/problem+json` (RFC 9457) with `urn:catena:problem:*` types. Lists use opaque cursor pagination (`cursor`, `limit` 1-200, response `next_cursor`): apps, environments and keys newest first; events by `seq`, newest first.
 
 **Authentication split** (enforced by router groups, not by checks inside handlers):
 
@@ -62,7 +68,7 @@ See [erd.puml](architecture/erd.puml). Key rules:
 | `POST /v1/events` | `Authorization: Bearer ctn_...` | Session cookies are ignored |
 | All other `/v1/*` | `catena_session` cookie | Any request with an `Authorization` header → `401`, so a key never reaches dashboard endpoints |
 | `/auth/*` | none / OAuth state cookie | |
-| `/healthz`, `/readyz`, `/metrics` | none | |
+| `/healthz`, `/readyz`, `/metrics` | none | Served on the API port only, not proxied by `web` |
 
 ## Key flows
 
@@ -82,7 +88,7 @@ See [erd.puml](architecture/erd.puml). Key rules:
    - found with equal `request_hash` → `duplicate` with the original `seq`;
    - found with different `request_hash` → `conflict` (see open question 2 for the HTTP shape).
    Duplicates inside the same batch are handled the same way.
-7. Update `chain_heads`, commit. Any database error rolls back the whole batch and returns `5xx`; the SDK retries and idempotency prevents double writes.
+7. Update `chain_heads`, commit. Any database error rolls back the whole batch and returns `503`; the SDK retries and idempotency prevents double writes.
 8. `api_keys.last_used_at` is updated at most once a minute per key, outside the chain transaction, to avoid a write on every request.
 
 `request_hash` is `SHA-256(JCS(normalised client event))`: the fields the client sent, after normalisation, excluding server fields. It decides "same body" for idempotency.
@@ -92,14 +98,14 @@ See [erd.puml](architecture/erd.puml). Key rules:
 - `record` = JSON object with `environment_id`, `seq`, `event_id`, `occurred_at`, `received_at`, `actor`, `action`, `target`, `outcome`, `context`, `metadata`. Optional fields that are absent are **omitted**, not `null`; empty strings are rejected at validation, so "absent" has one representation.
 - Timestamps are formatted as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (always 6 fractional digits, UTC) so the string is identical whether computed at ingest or rebuilt from the database.
 - `hash = SHA-256(prev_hash_bytes || JCS(record))`, with JCS = RFC 8785 via `github.com/gowebpki/jcs`. Genesis `prev_hash` = 32 zero bytes.
-- Round-trip risk: `metadata` goes into `jsonb` and comes back re-serialised (key order, whitespace, number text may differ). JCS sorts keys and normalises numbers to IEEE-754 doubles, so both sides produce the same bytes. Phase 2 adds tests with tricky metadata (unicode, large and fractional numbers, nested objects, duplicate keys rejected at decode) that ingest, read back and verify.
+- Round-trip risk: `metadata` goes into `jsonb` and comes back re-serialised (key order, whitespace, number text may differ). JCS sorts keys and normalises numbers to IEEE-754 doubles, so both sides produce the same bytes. `metadata` is stored in its JCS form, and integration tests ingest tricky metadata (unicode, escapes, large and fractional numbers, nested objects), read it back and verify. Duplicate keys and NUL characters are rejected at decode.
 - Self-audit and dashboard test events use the same `chain.Append` function as HTTP ingest (internal call). Self-audit events go to the workspace's own system app (`catena-audit` / `prod`), created together with the workspace.
 
 ### Verify ([seq-verify.puml](architecture/seq-verify.puml))
 
-Walks the environment's events by `seq` in pages of 1000, checking seq continuity, `prev_hash` linkage and the recomputed hash, then compares the last event with `chain_heads`. Returns `{ok: true, checked, head_hash}` or `{ok: false, broken_seq, reason}` with reason `gap`, `prev_hash_mismatch`, `hash_mismatch` or `head_mismatch`.
+Runs in one `REPEATABLE READ` read-only transaction, so concurrent ingest cannot cause a false `head_mismatch`. Walks the environment's events by `seq` in pages of 1000, checking seq continuity, `prev_hash` linkage and the recomputed hash, then compares the last event with `chain_heads`. Returns `{ok: true, checked, head_hash}` or `{ok: false, broken_seq, reason}` with reason `gap`, `prev_hash_mismatch`, `hash_mismatch` or `head_mismatch`.
 
-**Limit:** full scan, O(n) per call. Accepting a full scan in v1 because event counts per environment are small; OPEN QUESTION: measure verify time per 100k events in Phase 2. Signed checkpoints (out of scope) are the later fix.
+**Limit:** full scan, O(n) per call: measured 4.6 s for 160,000 events (about 2.8 s per 100k). The API's 60 s write timeout therefore caps a synchronous verify at roughly 2 million events per environment. Accepting a full-scan synchronous verify in v1 because CHROMIQ and LEXI are far below that; signed checkpoints or an async verify job are the later fix.
 
 ### Keys
 
@@ -123,10 +129,11 @@ Walks the environment's events by `seq` in pages of 1000, checking seq continuit
 
 | Area | Target | Status |
 |---|---|---|
-| Onboarding time | < 5 min sign-in to first event | Measured from self-audit + status data |
-| Ingest latency | OPEN QUESTION | Measure p50/p95 with a load test (Go benchmark client, 1-100 events/batch) in Phase 2 |
-| Throughput per environment | OPEN QUESTION | Serialized by the chain lock; measure batches/second for one environment with 50 concurrent writers |
-| Verify time | OPEN QUESTION | Measure seconds per 100k events |
+| Onboarding time | < 5 min sign-in to first event | Scripted browser run: 2.9 s from opening the dashboard to the green "first event" screen (a human copying the key takes longer) |
+| Ingest latency | Baseline, no target set | One writer, 100-event batches: p50 27 ms, p95 40 ms direct to the API; p50 35 ms, p95 47 ms through the dashboard proxy |
+| Throughput per environment | Baseline | 100,000 events in 48.5 s (2,063 events/s) with 4 writers on one key, capped by the default rate limit (20 requests/s × 100 events). Four writers on one environment: p50 97 ms, p95 144 ms per batch, because appends are serialized. OPEN QUESTION: the ceiling without the rate limit, measured with more keys and writers |
+| Verify time | Baseline | 4.6 s for 160,000 events |
+| Footprint | Baseline | Idle after the load test: api 12 MiB, web 63 MiB, postgres 181 MiB RAM. Images: api 41 MB, web 294 MB |
 | Availability | Single instance; no HA in v1 | Accepted risk below |
 | Event size | ≤ 32 KB per event, `metadata` ≤ 8 KB, ≤ 100 events/batch, ≤ 3.5 MB/request | Enforced |
 | Clock skew | `occurred_at` up to 5 min in the future accepted | Enforced |
@@ -139,20 +146,22 @@ Walks the environment's events by `seq` in pages of 1000, checking seq continuit
 - Append-only enforced twice: role grants and a trigger.
 - Input: strict schema, size limits at three levels (request, event, metadata).
 - Secrets only via environment variables; `.env.example` holds placeholders.
-- Containers: distroless, non-root.
-- SDK refuses to load in a browser (checks for `window`/`document`), because keys must stay on a backend.
+- Containers: distroless, non-root, read-only root filesystem, all Linux capabilities dropped. PostgreSQL is not published to the host; the API port is bound to `127.0.0.1`.
+- SDK refuses to load in a browser (a `browser` export that throws, plus a `window`/`document` check), because keys must stay on a backend.
+- Secret scanning: gitleaks in CI with a custom rule for Catena keys.
 
 ## Observability
 
-- **Logs:** structured JSON (`log/slog`), one line per request with method, route pattern, status, duration, request id, key id (never the key), workspace id. Never logged: keys, session tokens, event `metadata`.
-- **Metrics** (`/metrics`): `catena_events_ingested_total{environment}`, `catena_events_rejected_total{reason}`, `catena_ingest_duration_seconds` (histogram), `catena_rate_limited_total`, `catena_chain_verify_failures_total`, plus Go runtime and pgx pool stats.
-- **Health:** `/healthz` (process up), `/readyz` (database ping within 2 s).
+- **Logs:** structured JSON (`log/slog`), one line per request with method, route pattern (not the raw path, so ids stay out), status, duration and request id. The request id is also returned as `X-Request-Id` and inside problem responses. Never logged: keys, session tokens, event `metadata`. Gap: the access log does not carry the key id or workspace id yet.
+- **Metrics** (`/metrics`): `catena_events_ingested_total{environment}`, `catena_events_rejected_total{reason}`, `catena_ingest_duration_seconds` (histogram), `catena_rate_limited_total`, `catena_chain_verify_failures_total`, plus Go runtime and process collectors. No pgx pool metrics yet.
+- **Health:** `/healthz` (process up), `/readyz` (database ping within 2 s, else `503`). The API image has no shell or curl, so Compose probes it with `api healthcheck`, a subcommand that calls `/healthz`.
 - **Alerts:** none shipped in v1 (no alert manager in the stack). Suggested rules are listed in the [runbook](runbook.md).
 
 ## Deployment and environments
 
-- Local and v1 target: Docker Compose with `postgres`, `migrate` (runs and exits), `api`, `web`. `make up` starts all.
-- Images: multi-stage builds, distroless runtime, non-root user.
+- Local and v1 target: Docker Compose (`deploy/docker-compose.yml`) with `postgres` (17-alpine), `migrate` (runs `migrate all` and exits), `api`, `web`. Each waits for the previous one to be healthy or finished. `make up` creates `.env` with random passwords on first run (`scripts/init-env.sh`), then builds and starts everything and waits for health.
+- Images: multi-stage builds. `api` (contains both `api` and `migrate` binaries) runs on `distroless/static`; `web` runs Next.js standalone output on `distroless/nodejs22`.
+- `make demo` creates an app, sends four events with the SDK example and checks verify returns ok. `make tamper-demo` edits one stored event as superuser and checks verify names its `seq`. CI runs both as the end-to-end test.
 - Config: environment variables (see `.env.example`). The API refuses to start if `DEV_SESSION_TOKEN` is set with `APP_ENV=production`, or if `GITHUB_CLIENT_ID`/`SECRET` are missing in production.
 - TLS: terminated by whatever fronts the stack in a real deployment (reverse proxy); out of the compose file's scope.
 
@@ -170,6 +179,7 @@ Walks the environment's events by `seq` in pages of 1000, checking seq continuit
 - Accepting event loss on app crash (in-memory SDK queue) because the outbox SDK is a later phase.
 - Accepting a single API instance with no HA because v1 is self-hosted for two apps.
 - Accepting that a superuser can rewrite a whole chain consistently, because signed checkpoints are out of scope.
+- Accepting a synchronous verify capped at roughly 2 million events per environment (60 s write timeout) because v1 chains are far smaller.
 
 ## Decisions
 
@@ -188,5 +198,6 @@ See the [ADR index](adr/README.md).
 
 ## Open questions
 
-1. Event volume for CHROMIQ and LEXI (PRD open question 1).
-2. Ingest latency, throughput per environment and verify time: measured in Phase 2.
+1. Event volume for CHROMIQ and LEXI (PRD open question 1). It decides whether the 20 requests/s default and the synchronous verify are enough.
+2. Ingest ceiling per environment without the rate limit (see Non-functional requirements).
+3. Ingest latency target: the baseline above is measured, but no target is agreed.

@@ -16,11 +16,32 @@ Legend: the double-bordered box is this system; everything else is outside it. D
 
 ## Quick start
 
-Not runnable yet: the repo is in **Phase 0 (design)**. Once Phase 6 lands:
+Needs Docker (with Compose) and, for the demos, Node.js 20+.
 
 ```bash
-cp .env.example .env
 make up
+```
+
+The first run creates `.env` with random passwords and a local-only dev sign-in, builds the images and starts everything. Open http://localhost:3000, click **Add app**, store the key, run the snippet, and the page turns green when the first event arrives.
+
+```bash
+make demo
+```
+
+```bash
+make tamper-demo
+```
+
+`make demo` creates an app and sends four events with the [SDK](sdk/ts/README.md). `make tamper-demo` edits one stored event directly in the database and shows verify naming the broken `seq`. `make help` lists every target; `make down` stops the stack and `make clean` also deletes its data.
+
+Sending events from your own Node.js backend:
+
+```ts
+import { createAuditClient, flushOnShutdown } from "@mikekomari/catena";
+
+const audit = createAuditClient({ apiKey: process.env.CATENA_API_KEY!, endpoint: "http://localhost:8080" });
+flushOnShutdown(audit);
+audit.record({ actor: { type: "user", id: "usr_42" }, action: "user.login", target: { type: "user", id: "usr_42" }, outcome: "success" });
 ```
 
 ## Docs
@@ -36,12 +57,14 @@ make up
 
 ## Status
 
-| Phase | State |
+v1 is built: ingest with idempotency, per-environment hash chain and verify, apps, environments and keys, GitHub sign-in (plus a dev-only token), the dashboard with onboarding, events and keys, the Node SDK, the Docker Compose stack and CI.
+
+| Area | Where |
 |---|---|
-| 0. Design docs | Done, awaiting approval |
-| 1. API contract | Planned |
-| 2. Core backend (ingest, chain, keys) | Planned |
-| 3. Auth and dashboard API | Planned |
-| 4. Dashboard | Planned |
-| 5. SDK and example | Planned |
-| 6. Delivery and verification | Planned |
+| API contract | [api/openapi.yaml](api/openapi.yaml) |
+| API and migrations (Go) | `cmd/`, `internal/`, `db/` |
+| Dashboard (Next.js) | `web/` |
+| SDK and example | `sdk/ts/`, `examples/node-sample/` |
+| Stack and CI | `deploy/`, `scripts/`, `Makefile`, `.github/workflows/ci.yml` |
+
+Not in v1: signed checkpoints, crypto-shredding, an outbox SDK (so events queued in an app that crashes are lost), a Go SDK, roles beyond Owner, invites, CSV export, live streaming, and multi-instance rate limiting. See the [PRD](docs/PRD.md) scope.
