@@ -1,0 +1,16 @@
+# Lint exceptions, each one deliberate.
+api/openapi.yaml:
+  operation-4xx-response:
+    # No client input to reject: login only redirects; health and metrics take no input.
+    - '#/paths/~1auth~1github~1login/get/responses'
+    - '#/paths/~1healthz/get/responses'
+    - '#/paths/~1readyz/get/responses'
+    - '#/paths/~1metrics/get/responses'
+  operation-2xx-response:
+    # OAuth endpoints succeed with a 302 redirect by design.
+    - '#/paths/~1auth~1github~1login/get/responses'
+    - '#/paths/~1auth~1github~1callback/get/responses'
+  no-server-example.com:
+    # v1 is self-hosted; localhost servers document the local stack.
+    - '#/servers/0/url'
+    - '#/servers/1/url'

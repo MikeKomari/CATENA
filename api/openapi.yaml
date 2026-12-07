@@ -1,0 +1,1346 @@
+openapi: 3.1.0
+info:
+  title: Catena Audit API
+  version: 1.0.0
+  summary: Centralized, tamper-evident audit log service.
+  description: |
+    Apps push audit events to one ingest endpoint with an API key. App owners
+    manage apps, environments and keys, browse events and verify each
+    environment's hash chain through the dashboard endpoints, signed in with a
+    session cookie.
+
+    **Authentication is split by route** (see the TSD):
+    - `POST /v1/events` accepts only `Authorization: Bearer <api key>`.
+    - Every other `/v1/*` endpoint accepts only the `catena_session` cookie and
+      rejects any request that carries an `Authorization` header with `401`.
+      An API key can never reach a dashboard endpoint.
+
+    **Conventions**
+    - Errors use `application/problem+json` (RFC 9457).
+    - Lists return `{ "data": [...], "next_cursor": "..." }`. Pass
+      `next_cursor` back as `cursor` for the next page; `null` means the end.
+    - Resources in another workspace return `404`, never `403`.
+    - State-changing cookie-authenticated requests must send an `Origin`
+      header equal to the dashboard origin, else `403`.
+    - Timestamps are RFC 3339 in UTC with microsecond precision.
+servers:
+  - url: http://localhost:8080
+    description: Local API (ingest goes here directly)
+  - url: http://localhost:3000
+    description: Local dashboard origin (proxies /v1 and /auth to the API)
+tags:
+  - name: Ingest
+    description: Apps sending audit events.
+  - name: Auth
+    description: Dashboard sign-in with GitHub.
+  - name: Account
+    description: The signed-in user and workspace.
+  - name: Apps
+    description: Apps registered in the workspace.
+  - name: Environments
+    description: Per-app environments, each with its own chain and keys.
+  - name: Keys
+    description: Write-only API keys for ingest.
+  - name: Events
+    description: Searching and reading stored events.
+  - name: Chain
+    description: Hash-chain verification.
+  - name: Operations
+    description: Health and metrics.
+
+paths:
+  /v1/events:
+    post:
+      tags: [Ingest]
+      operationId: ingestEvents
+      summary: Send a batch of audit events
+      description: |
+        Sends 1 to 100 events. The environment, app and workspace come from the
+        API key; identifiers in the body are never trusted.
+
+        Returns `200` whenever the key and the envelope are valid, with one
+        result per event, in request order:
+        - `created`: stored and appended to the chain.
+        - `duplicate`: same `event_id` and identical body already stored; the
+          original `seq` is returned and nothing new is written.
+        - `conflict`: same `event_id` already stored with a different body
+          (`error.status` is 409). Nothing is written.
+        - `invalid`: the event failed validation (`error.status` is 422).
+          Nothing is written; other events in the batch are still processed.
+
+        Each item is validated on its own, so an unknown field inside one event
+        makes only that event `invalid`. An unknown field at the top level of
+        the body is a `400`.
+
+        Retrying a whole batch after a network error, `429` or `5xx` is safe:
+        already-stored events come back as `duplicate`.
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+            examples:
+              login:
+                $ref: '#/components/examples/IngestLogin'
+      responses:
+        '200':
+          description: Per-event results.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/X-Request-Id'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IngestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /auth/github/login:
+    get:
+      tags: [Auth]
+      operationId: githubLogin
+      summary: Start GitHub sign-in
+      description: Sets a short-lived `catena_oauth_state` cookie and redirects to GitHub.
+      security: []
+      responses:
+        '302':
+          description: Redirect to GitHub's authorize page.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            Set-Cookie:
+              description: '`catena_oauth_state` (HttpOnly, SameSite=Lax, 10 minutes).'
+              schema:
+                type: string
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /auth/github/callback:
+    get:
+      tags: [Auth]
+      operationId: githubCallback
+      summary: Finish GitHub sign-in
+      description: |
+        Checks `state` against the state cookie, exchanges `code` with GitHub,
+        creates the user (and, on first sign-in, the workspace, the Owner
+        membership and the workspace's `catena-audit` system app), starts a
+        session and records a `user.signed_in` self-audit event.
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 512
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 512
+      responses:
+        '302':
+          description: Signed in; redirect to the dashboard.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Sign out
+      description: Deletes the server-side session and clears the cookie. Idempotent.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Signed out.
+          headers:
+            Set-Cookie:
+              description: Expires `catena_session`.
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/me:
+    get:
+      tags: [Account]
+      operationId: getMe
+      summary: Get the signed-in user and their workspace
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The user and workspace.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/apps:
+    post:
+      tags: [Apps]
+      operationId: createApp
+      summary: Create an app, its first environment and its first key
+      description: |
+        Creates the app, the environment (default `prod`, kind `live`), the
+        environment's chain and one API key in a single transaction. The full
+        key is in the response **once** and can never be read again.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppCreate'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppCreated'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags: [Apps]
+      operationId: listApps
+      summary: List apps in the workspace
+      description: 'Includes the workspace''s system app (`is_system` is true). Ordered by creation time, newest first.'
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of apps.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/apps/{app_id}:
+    parameters:
+      - $ref: '#/components/parameters/AppId'
+    get:
+      tags: [Apps]
+      operationId: getApp
+      summary: Get an app
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The app.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/App'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/apps/{app_id}/environments:
+    parameters:
+      - $ref: '#/components/parameters/AppId'
+    post:
+      tags: [Environments]
+      operationId: createEnvironment
+      summary: Add an environment to an app
+      description: Creates the environment and its empty chain. Create keys separately. Not allowed on the system app (`422`).
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnvironmentCreate'
+      responses:
+        '201':
+          description: Created.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Environment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags: [Environments]
+      operationId: listEnvironments
+      summary: List an app's environments
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of environments.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/keys:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    post:
+      tags: [Keys]
+      operationId: createKey
+      summary: Create an API key (full key returned once)
+      description: |
+        At most 2 active keys per environment, so rotation needs no downtime:
+        create the new key, deploy it, revoke the old one. A third active key
+        returns `409`. Keys cannot be created for the system app (`422`).
+      security:
+        - sessionCookie: []
+      responses:
+        '201':
+          description: Created. `key` is shown only in this response.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyCreated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags: [Keys]
+      operationId: listKeys
+      summary: List an environment's keys (never the full key)
+      description: Active keys first, then revoked, each group newest first.
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of keys.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/keys/{key_id}/revoke:
+    parameters:
+      - name: key_id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Keys]
+      operationId: revokeKey
+      summary: Revoke a key
+      description: Takes effect on the next ingest request. Idempotent; revoking a revoked key returns it unchanged.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The revoked key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/test-event:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    post:
+      tags: [Events]
+      operationId: sendTestEvent
+      summary: Write a sample event from the dashboard
+      description: |
+        Appends an event with actor `{type: service, id: catena-dashboard}`,
+        action `catena.test_event` and target
+        `{type: environment, id: <env_id>}`, through the same chain code as
+        ingest. It does not set `first_app_event_at`.
+      security:
+        - sessionCookie: []
+      responses:
+        '201':
+          description: The stored test event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    get:
+      tags: [Events]
+      operationId: getEnvironmentStatus
+      summary: Event counts and first/last event times
+      description: Polled every 2 seconds by the "waiting for your first event" screen.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnvironmentStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    get:
+      tags: [Events]
+      operationId: listEvents
+      summary: Search an environment's events
+      description: Newest first (descending `seq`). All filters combine with AND. `from` and `to` filter on `occurred_at`.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: actor_id
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: action
+          in: query
+          schema:
+            $ref: '#/components/schemas/Action'
+        - name: target_type
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: target_id
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: outcome
+          in: query
+          schema:
+            $ref: '#/components/schemas/Outcome'
+        - name: from
+          in: query
+          description: Inclusive lower bound on `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Exclusive upper bound on `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/events/{event_id}:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+      - name: event_id
+        in: path
+        required: true
+        description: The app-generated `event_id`.
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Events]
+      operationId: getEvent
+      summary: Get one event with its seq and hashes
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/chain/verify:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    get:
+      tags: [Chain]
+      operationId: verifyChain
+      summary: Recompute every hash in the environment's chain
+      description: |
+        Walks every event in `seq` order and recomputes its hash, then checks
+        the last event against the chain head. Returns `200` with `ok: true`,
+        or `ok: false` with the first broken `seq` and the reason. Full scan
+        in v1.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Verification result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyResult'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: healthz
+      summary: Liveness (process only)
+      security: []
+      responses:
+        '200':
+          description: The process is up.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: readyz
+      summary: Readiness (database ping)
+      security: []
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Prometheus text exposition format.
+          content:
+            text/plain:
+              schema:
+                type: string
+
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: 'ctn_live_… or ctn_test_… API key'
+      description: Write-only API key for one environment. Accepted only by `POST /v1/events`.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: catena_session
+      description: Opaque session token set at sign-in (HttpOnly, SameSite=Lax).
+
+  headers:
+    X-Request-Id:
+      description: Request identifier, also present in server logs.
+      schema:
+        type: string
+    Location:
+      description: URL of the created resource or redirect target.
+      schema:
+        type: string
+    Retry-After:
+      description: Seconds to wait before retrying.
+      schema:
+        type: integer
+        minimum: 1
+    SessionCookie:
+      description: '`catena_session` (HttpOnly, SameSite=Lax, Secure except on localhost, 7 days).'
+      schema:
+        type: string
+
+  parameters:
+    AppId:
+      name: app_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    EnvId:
+      name: env_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque value from a previous response's `next_cursor`.
+      schema:
+        type: string
+        maxLength: 512
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+
+  responses:
+    BadRequest:
+      description: Malformed request (bad JSON, unknown top-level field, bad query parameter, wrong batch size).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Missing, unknown or revoked credentials, or an API key sent to a dashboard endpoint.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: '`Origin` header missing or not the dashboard origin on a state-changing request.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Not found, or belongs to another workspace.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Uniqueness or limit conflict (duplicate slug or environment name, third active key).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PayloadTooLarge:
+      description: Request body over 3.5 MB.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnsupportedMediaType:
+      description: '`Content-Type` is not `application/json`.'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    UnprocessableEntity:
+      description: Well-formed but invalid input; see `errors`.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    TooManyRequests:
+      description: Rate limit for this API key exceeded.
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/Retry-After'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    InternalError:
+      description: Unexpected server error. Nothing from the batch was stored; retrying is safe.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    BadGateway:
+      description: GitHub returned an error during sign-in.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ServiceUnavailable:
+      description: Database unavailable (or GitHub sign-in not configured). Retrying later is safe.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  examples:
+    IngestLogin:
+      summary: One login event
+      value:
+        events:
+          - event_id: 01938f5e-7a1c-7b2e-9c4d-2f6a8b0c1d3e
+            occurred_at: '2026-12-07T10:15:30.123456Z'
+            actor:
+              type: user
+              id: user_42
+              display: Ada Lovelace
+            action: user.login
+            target:
+              type: session
+              id: sess_9f8e
+            outcome: success
+            context:
+              ip: 203.0.113.7
+              user_agent: Mozilla/5.0
+              request_id: req_123
+            metadata:
+              method: password+totp
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          description: 'Problem type URI, e.g. `urn:catena:problem:validation`.'
+          examples: ['urn:catena:problem:validation']
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+        request_id:
+          type: string
+        errors:
+          type: array
+          description: Field-level validation errors.
+          items:
+            $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: JSON pointer to the field, relative to the event or body.
+          examples: ['/actor/type']
+        message:
+          type: string
+
+    # ---------- Events ----------
+    Action:
+      type: string
+      description: '`noun.verb` style, lower case.'
+      pattern: '^[a-z0-9_]+(\.[a-z0-9_]+)+$'
+      maxLength: 100
+      examples: ['user.login', 'invoice.line_item.delete']
+
+    Outcome:
+      type: string
+      enum: [success, failure]
+
+    Actor:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          enum: [user, service, agent]
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+        display:
+          type: string
+          minLength: 1
+          maxLength: 256
+
+    Target:
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          type: string
+          minLength: 1
+          maxLength: 100
+        id:
+          type: string
+          minLength: 1
+          maxLength: 256
+        display:
+          type: string
+          minLength: 1
+          maxLength: 256
+
+    Context:
+      type: object
+      additionalProperties: false
+      properties:
+        ip:
+          type: string
+          description: IPv4 or IPv6 address.
+          minLength: 2
+          maxLength: 45
+        user_agent:
+          type: string
+          minLength: 1
+          maxLength: 512
+        request_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    Metadata:
+      type: object
+      description: Free-form JSON object, at most 8 KB when serialised. Never logged by the server.
+      additionalProperties: true
+
+    EventInput:
+      type: object
+      description: |
+        An audit event as sent by an app. Unknown fields are rejected. The whole
+        event must be at most 32 KB. Strings must be valid UTF-8 without NUL
+        characters; empty strings are rejected (omit optional fields instead).
+        Future optional fields (for example delegation for AI-agent actions)
+        will be added here and included in the hash.
+      additionalProperties: false
+      required: [event_id, occurred_at, actor, action, target, outcome]
+      properties:
+        event_id:
+          type: string
+          format: uuid
+          description: Generated by the app (the SDK uses UUID v7). Unique per environment; the idempotency key.
+        occurred_at:
+          type: string
+          format: date-time
+          description: When it happened. Rejected if more than 5 minutes in the future. Stored truncated to microseconds, UTC.
+        actor:
+          $ref: '#/components/schemas/Actor'
+        action:
+          $ref: '#/components/schemas/Action'
+        target:
+          $ref: '#/components/schemas/Target'
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        context:
+          $ref: '#/components/schemas/Context'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+
+    Event:
+      type: object
+      description: A stored event, as hashed. `hash = SHA-256(prev_hash || JCS(record))`, where the record is every field here except `prev_hash` and `hash`.
+      additionalProperties: false
+      required: [environment_id, seq, event_id, occurred_at, received_at, actor, action, target, outcome, prev_hash, hash]
+      properties:
+        environment_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Position in the environment's chain, starting at 1, no gaps.
+        event_id:
+          type: string
+          format: uuid
+        occurred_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+        actor:
+          $ref: '#/components/schemas/Actor'
+        action:
+          $ref: '#/components/schemas/Action'
+        target:
+          $ref: '#/components/schemas/Target'
+        outcome:
+          $ref: '#/components/schemas/Outcome'
+        context:
+          $ref: '#/components/schemas/Context'
+        metadata:
+          $ref: '#/components/schemas/Metadata'
+        prev_hash:
+          $ref: '#/components/schemas/Hash'
+        hash:
+          $ref: '#/components/schemas/Hash'
+
+    Hash:
+      type: string
+      description: SHA-256, lower-case hex.
+      pattern: '^[0-9a-f]{64}$'
+
+    IngestRequest:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/EventInput'
+
+    IngestResult:
+      type: object
+      additionalProperties: false
+      required: [index, status]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+          description: Position of the event in the request.
+        event_id:
+          type: string
+          format: uuid
+          description: Present when the event had a valid `event_id`.
+        status:
+          type: string
+          enum: [created, duplicate, conflict, invalid]
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Present for `created` and `duplicate` (the original seq).
+        error:
+          $ref: '#/components/schemas/Problem'
+
+    IngestResponse:
+      type: object
+      additionalProperties: false
+      required: [results, summary]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IngestResult'
+        summary:
+          type: object
+          additionalProperties: false
+          required: [created, duplicate, conflict, invalid]
+          properties:
+            created:
+              type: integer
+              minimum: 0
+            duplicate:
+              type: integer
+              minimum: 0
+            conflict:
+              type: integer
+              minimum: 0
+            invalid:
+              type: integer
+              minimum: 0
+
+    EventList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+
+    EnvironmentStatus:
+      type: object
+      required: [environment_id, event_count, first_event_at, first_app_event_at, last_event_at]
+      properties:
+        environment_id:
+          type: string
+          format: uuid
+        event_count:
+          type: integer
+          format: int64
+          minimum: 0
+        first_event_at:
+          type: [string, 'null']
+          format: date-time
+          description: '`received_at` of the first event of any kind.'
+        first_app_event_at:
+          type: [string, 'null']
+          format: date-time
+          description: '`received_at` of the first event not sent by the dashboard test button.'
+        last_event_at:
+          type: [string, 'null']
+          format: date-time
+
+    VerifyResult:
+      type: object
+      required: [ok, checked]
+      properties:
+        ok:
+          type: boolean
+        checked:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Number of events checked before finishing or stopping.
+        head_seq:
+          type: integer
+          format: int64
+          minimum: 0
+        head_hash:
+          $ref: '#/components/schemas/Hash'
+        broken_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: First seq that failed. Present when `ok` is false.
+        reason:
+          type: string
+          enum: [gap, prev_hash_mismatch, hash_mismatch, head_mismatch]
+          description: Present when `ok` is false.
+      examples:
+        - ok: true
+          checked: 1204
+          head_seq: 1204
+          head_hash: 9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de
+        - ok: false
+          checked: 41
+          broken_seq: 42
+          reason: hash_mismatch
+
+    # ---------- Account ----------
+    User:
+      type: object
+      required: [id, login]
+      properties:
+        id:
+          type: string
+          format: uuid
+        login:
+          type: string
+        name:
+          type: [string, 'null']
+        avatar_url:
+          type: [string, 'null']
+          format: uri
+
+    Workspace:
+      type: object
+      required: [id, name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: string
+          enum: [owner]
+
+    Me:
+      type: object
+      required: [user, workspace]
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        workspace:
+          $ref: '#/components/schemas/Workspace'
+
+    # ---------- Apps ----------
+    Slug:
+      type: string
+      pattern: '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'
+      maxLength: 40
+
+    App:
+      type: object
+      required: [id, name, slug, is_system, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          $ref: '#/components/schemas/Slug'
+        is_system:
+          type: boolean
+          description: True for the workspace's built-in `catena-audit` app; it accepts no keys and no new environments.
+        created_at:
+          type: string
+          format: date-time
+
+    AppCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        slug:
+          $ref: '#/components/schemas/Slug'
+          description: Derived from `name` when omitted. Unique per workspace.
+        environment:
+          $ref: '#/components/schemas/EnvironmentCreate'
+          description: 'First environment. Defaults to `{name: prod, kind: live}`.'
+
+    AppCreated:
+      type: object
+      required: [app, environment, key]
+      properties:
+        app:
+          $ref: '#/components/schemas/App'
+        environment:
+          $ref: '#/components/schemas/Environment'
+        key:
+          $ref: '#/components/schemas/ApiKeyCreated'
+
+    AppList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/App'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+
+    # ---------- Environments ----------
+    EnvironmentKind:
+      type: string
+      enum: [live, test]
+      description: Sets the key prefix (`ctn_live_` / `ctn_test_`).
+
+    EnvironmentCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          pattern: '^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$'
+          default: prod
+          description: Unique per app, e.g. dev, staging, prod.
+        kind:
+          $ref: '#/components/schemas/EnvironmentKind'
+          default: live
+
+    Environment:
+      type: object
+      required: [id, app_id, name, kind, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        app_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        kind:
+          $ref: '#/components/schemas/EnvironmentKind'
+        created_at:
+          type: string
+          format: date-time
+
+    EnvironmentList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Environment'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+
+    # ---------- Keys ----------
+    ApiKey:
+      type: object
+      description: Key metadata. The full key is never returned here.
+      required: [id, environment_id, prefix, last4, created_by, created_at, last_used_at, revoked_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        environment_id:
+          type: string
+          format: uuid
+        prefix:
+          type: string
+          enum: [ctn_live_, ctn_test_]
+        last4:
+          type: string
+          pattern: '^[0-9A-Za-z]{4}$'
+        created_by:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+          description: Updated at most once a minute.
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+
+    ApiKeyCreated:
+      description: Key metadata plus the full key, returned only once.
+      allOf:
+        - $ref: '#/components/schemas/ApiKey'
+        - type: object
+          required: [key, env_var]
+          properties:
+            key:
+              type: string
+              pattern: '^ctn_(live|test)_[0-9A-Za-z]{43}$'
+              description: The full key. Store it now; it cannot be shown again.
+            env_var:
+              type: string
+              const: CATENA_API_KEY
+              description: Suggested environment variable name for the app.
+
+    ApiKeyList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ApiKey'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+
+    # ---------- Shared ----------
+    NextCursor:
+      type: [string, 'null']
+      description: Pass as `cursor` to get the next page; `null` when there are no more.
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, unavailable]

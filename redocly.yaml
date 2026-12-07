@@ -1,0 +1,13 @@
+# OpenAPI lint config (Redocly CLI).
+apis:
+  catena:
+    root: api/openapi.yaml
+extends:
+  - recommended
+rules:
+  info-license: off              # licence not chosen yet
+  operation-4xx-response: error
+  operation-operationId-unique: error
+  no-unused-components: error
+  security-defined: error
+  path-parameters-defined: error
