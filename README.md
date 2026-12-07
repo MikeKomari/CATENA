@@ -32,7 +32,7 @@ make demo
 make tamper-demo
 ```
 
-`make demo` creates an app and sends four events with the [SDK](sdk/ts/README.md). `make tamper-demo` edits one stored event directly in the database and shows verify naming the broken `seq`. `make help` lists every target; `make down` stops the stack and `make clean` also deletes its data.
+`make demo` creates an app and sends four events with the [SDK](sdk/ts/README.md). `make tamper-demo` edits one stored event directly in the database and shows verify naming the broken `seq`. Production on a VM with an existing PostgreSQL: see [Deploy to the VM](docs/runbook.md#deploy-to-the-vm-production). `make help` lists every target; `make down` stops the stack and `make clean` also deletes its data.
 
 Sending events from your own Node.js backend:
 

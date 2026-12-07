@@ -22,6 +22,97 @@ make demo
 
 `make demo` creates a demo app, sends four events through the SDK and fails unless verify returns ok.
 
+## Deploy to the VM (production)
+
+Catena runs on the owner's VM next to its existing PostgreSQL 16 ([ADR 0010](adr/0010-single-vm-with-host-postgres.md)): `migrate`, `api` and `web` in Docker on the host network, and Caddy serving HTTPS on one domain. Tested end to end against PostgreSQL 16.16.
+
+**Once, before the first deploy**
+
+1. **DNS:** point an A record for your Catena domain (e.g. `audit.example.com`) at the VM's public IP.
+2. **Firewall:** allow inbound 80 and 443. Keep 5432, 3000 and 8080 closed to the internet. With ufw:
+
+```bash
+sudo ufw allow 80,443/tcp
+```
+
+3. **PostgreSQL superuser password**, if `postgres` only uses peer login (the Debian/Ubuntu default):
+
+```bash
+sudo -u postgres psql -c '\password postgres'
+```
+
+PostgreSQL must accept password logins on `127.0.0.1` (the default `host all all 127.0.0.1/32 scram-sha-256` line in `pg_hba.conf`). Nothing else in its configuration changes.
+
+4. **GitHub OAuth app:** GitHub, Settings, Developer settings, OAuth Apps, New. Homepage `https://<domain>`, callback `https://<domain>/auth/github/callback`. Copy the client id and a new client secret.
+
+**Deploy**
+
+```bash
+git clone <repo-url> catena && cd catena
+```
+
+```bash
+make prod-env
+```
+
+Edit `.env.prod`: the domain, the superuser password in `DATABASE_URL_SUPERUSER`, and the GitHub client id and secret. The two Catena role passwords are already generated. If 3000 or 8080 are taken on the VM, change `CATENA_WEB_PORT` / `CATENA_API_PORT`.
+
+```bash
+make prod-up
+```
+
+`make prod-up` refuses to run while placeholders remain. The first run creates the `catena` database, the `catena_owner` and `catena_app` roles and the tables, then starts everything; Caddy fetches the certificate within a minute. Then:
+
+1. Open `https://<domain>`, sign in with GitHub, add CHROMIQ with environments `prod` (live) and `preview` (test), then LEXI the same way.
+2. Follow `https://<domain>/docs` in each app (or copy the AI assistant prompt from the setup screen).
+3. **Remove the `DATABASE_URL_SUPERUSER` line** from `.env.prod`. Later deploys only need the owner role.
+
+**Check**
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml ps
+```
+
+```bash
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://<domain>/metrics
+```
+
+The last one must print `404`: health and metrics are only reachable on the VM itself.
+
+**Upgrade:** `git pull && make prod-up`. Migrations run first; `api` starts only if they succeed.
+
+**Nightly backup:** `scripts/backup.sh` dumps the database as `catena_owner` into `/var/backups/catena` and keeps 14 days (`BACKUP_DIR`, `KEEP_DAYS` override). It uses the VM's own `pg_dump` 16. Add to root's crontab (`sudo crontab -e`):
+
+```bash
+15 3 * * * cd /path/to/catena && ./scripts/backup.sh >> /var/log/catena-backup.log 2>&1
+```
+
+Copy the dumps off the VM too (another disk or object storage): a backup on the same VM does not survive losing the VM.
+
+**Restore on the VM:** stop Catena (`make prod-down`), put `DATABASE_URL_SUPERUSER` back in `.env.prod`, recreate the database and roles, load the dump, then start again:
+
+```bash
+sudo -u postgres dropdb catena
+```
+
+```bash
+docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml run --rm --entrypoint /usr/local/bin/migrate migrate bootstrap
+```
+
+```bash
+sudo -u postgres pg_restore -d catena /var/backups/catena/<file>.dump
+```
+
+```bash
+make prod-up
+```
+
+Then run "Verify chain" for each environment, and remove the superuser line again.
+
 ## Publish the SDK
 
 The SDK is published to public npm as `@mikekomari/catena` from the owner's npm account. Bump `version` in `sdk/ts/package.json`, then:

@@ -18,6 +18,8 @@ What can break in Catena Audit, how we notice, and what happens next. Every dete
 | Secrets | API key leaked | gitleaks in CI (for repo leaks); otherwise none yet | Unexpected events in an environment | Rate limit caps the damage; key is write-only and environment-scoped | [Key leaked](runbook.md#key-leaked) |
 | Secrets | `DEV_SESSION_TOKEN` set in production | API and web refuse to start | Stack does not come up | Startup check | Remove the variable and restart |
 | SDK (client side) | App process crashes with queued events | none yet (v1 has no heartbeat) | Missing events | None; accepted v1 risk | Outbox SDK is the later fix |
+| Caddy (production) | Certificate cannot be issued or renewed (DNS wrong, port 80/443 blocked) | `docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml logs caddy`; browsers and SDKs report TLS errors | Dashboard and ingest unreachable over HTTPS | Caddy retries issuance with backoff | [Deploy to the VM](runbook.md#deploy-to-the-vm-production): check DNS and firewall |
+| VM (production) | VM down or rebooting | Uptime check from outside (none shipped) | Everything unavailable | Containers restart with Docker (`unless-stopped`); SDKs queue and retry | Start the VM; `make prod-up` |
 | Dashboard | `web` down | Compose health check fails; browser cannot load the page | Dashboard unavailable; ingest unaffected (apps call `api` directly) | Compose restart | [Web down](runbook.md#web-down) |
 
 **Gaps (no detection yet):** no alerting stack ships with v1; logs and rate-limit metrics do not identify the key; client-side event loss is invisible to the server; a leaked key that is not committed to a repo is only noticed by unexpected events.

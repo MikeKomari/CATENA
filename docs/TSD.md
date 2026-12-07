@@ -164,7 +164,8 @@ Runs in one `REPEATABLE READ` read-only transaction, so concurrent ingest cannot
 - Images: multi-stage builds. `api` (contains both `api` and `migrate` binaries) runs on `distroless/static`; `web` runs Next.js standalone output on `distroless/nodejs22`.
 - `make demo` creates an app, sends four events with the SDK example and checks verify returns ok. `make tamper-demo` edits one stored event as superuser and checks verify names its `seq`. CI runs both as the end-to-end test.
 - Config: environment variables (see `.env.example`). The API refuses to start if `DEV_SESSION_TOKEN` is set with `APP_ENV=production`, or if `GITHUB_CLIENT_ID`/`SECRET` are missing in production.
-- TLS: terminated by whatever fronts the stack in a real deployment (reverse proxy); out of the compose file's scope.
+- Production ([ADR 0010](adr/0010-single-vm-with-host-postgres.md), proposed): `deploy/docker-compose.prod.yml` on the owner's VM. `migrate`, `api` and `web` use the host network and the VM's existing PostgreSQL 16 at `127.0.0.1`; `api` and `web` bind to `127.0.0.1` only. Caddy (`deploy/Caddyfile`) terminates TLS for one domain, sends `/v1/events` straight to `api` and the rest to `web`; `/healthz`, `/readyz` and `/metrics` are not public. `make prod-env` writes `.env.prod` with random role passwords; `make prod-up` refuses placeholders. On first run `migrate` creates the `catena` database and roles with a superuser URL that is removed afterwards. Nightly backups: `scripts/backup.sh` from cron. Tested end to end against PostgreSQL 16.16, including backup and restore.
+- TLS: Caddy in production (automatic certificates); none in local development.
 
 ## Rollback
 
