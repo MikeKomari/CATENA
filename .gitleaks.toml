@@ -1,0 +1,10 @@
+# gitleaks config: default rules plus Catena Audit API keys.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "catena-api-key"
+description = "Catena Audit API key (ctn_live_ / ctn_test_ + base62)"
+regex = '''\bctn_(live|test)_[0-9A-Za-z]{40,48}\b'''
+keywords = ["ctn_live_", "ctn_test_"]
+tags = ["key", "catena"]
