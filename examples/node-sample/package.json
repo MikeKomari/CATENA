@@ -1,0 +1,9 @@
+{
+  "name": "catena-node-sample",
+  "private": true,
+  "type": "module",
+  "description": "Sends realistic audit events to Catena Audit with @mikekomari/catena.",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.mjs" },
+  "dependencies": { "@mikekomari/catena": "file:../../sdk/ts" }
+}
