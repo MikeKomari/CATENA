@@ -1,0 +1,30 @@
+@startuml L1-containers
+title Catena Audit - L1 containers
+skinparam rectangleStyle rounded
+left to right direction
+
+actor "App owner" as owner
+rectangle "Client app\n+ @mikekomari/catena SDK\n(TypeScript, Node)" as app
+rectangle "GitHub OAuth" as github
+rectangle "Prometheus" as prom
+
+rectangle "Catena Audit" #E8F0FE {
+  rectangle "web\nNext.js dashboard\n:3000" as web
+  rectangle "api\nGo HTTP server (chi)\n:8080" as api
+  rectangle "migrate\nGo one-shot job\n(golang-migrate)" as migrate
+  database "PostgreSQL 17\nusers, workspaces, apps,\nenvironments, api_keys,\nsessions, chain_heads, events" as db
+}
+
+owner --> web : pages + /v1/*, /auth/*\n(HTTPS, session cookie)
+web --> api : same-origin proxy\n(rewrites /v1/*, /auth/*; HTTP)
+app --> api : POST /v1/events\n(HTTPS, Bearer API key)
+api --> db : SQL as catena_app\n(INSERT/SELECT events only)
+migrate --> db : DDL as catena_owner\n(runs before api starts)
+api --> github : code exchange, user lookup\n(OAuth 2.0, HTTPS)
+prom --> api : GET /metrics\n(HTTP)
+
+legend right
+  Blue boundary = Catena Audit deployables (Docker Compose services).
+  Ingest goes straight to api; the dashboard goes through web.
+endlegend
+@enduml

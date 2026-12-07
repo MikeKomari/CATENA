@@ -1,0 +1,42 @@
+@startuml seq-ingest
+title Ingest: POST /v1/events (1-100 events)
+autonumber
+participant "Client app (SDK)" as app
+participant "api: auth + rate limit" as mw
+participant "api: ingest" as ing
+participant "api: chain" as chain
+database "PostgreSQL" as db
+
+app -> mw : POST /v1/events\nAuthorization: Bearer ctn_live_...
+mw -> mw : body > limit? -> 413
+mw -> db : SELECT key by SHA-256(key)\nwhere revoked_at is null
+alt unknown or revoked
+  mw --> app : 401 problem+json
+end
+mw -> mw : token bucket for key_id
+alt bucket empty
+  mw --> app : 429 + Retry-After
+end
+mw -> ing : environment_id from the key\n(body identifiers ignored)
+ing -> ing : strict decode + validate each event\n(invalid -> per-event error, not stored)
+ing -> chain : append(valid events)
+chain -> db : BEGIN
+chain -> db : SELECT seq, head_hash FROM chain_heads\nWHERE environment_id = $1 FOR UPDATE
+loop each valid event
+  chain -> db : SELECT request_hash FROM events\nWHERE environment_id, event_id
+  alt exists, same request_hash
+    chain -> chain : status duplicate (original seq)
+  else exists, different request_hash
+    chain -> chain : status conflict (409)
+  else new
+    chain -> chain : seq+1; hash = SHA-256(prev_hash ||\nJCS(record)); prev_hash = hash
+    chain -> db : INSERT INTO events (...)
+  end
+end
+chain -> db : UPDATE chain_heads SET seq, head_hash
+chain -> db : COMMIT
+chain --> ing : per-event results
+ing -> db : UPDATE api_keys.last_used_at\n(at most once per minute)
+ing --> app : 200 {results: [{event_id, status, seq}]}
+note right of app : On network error, 5xx or 429 the SDK retries\nthe same batch; idempotency makes it safe.
+@enduml

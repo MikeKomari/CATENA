@@ -1,0 +1,21 @@
+@startuml L0-context
+title Catena Audit - L0 system context
+skinparam rectangleStyle rounded
+left to right direction
+
+actor "App owner\n(developer)" as owner
+rectangle "Client app\n(CHROMIQ, LEXI, ...)" as app
+rectangle "**Catena Audit**\ncentralized, tamper-evident\naudit log service" as catena #E8F0FE
+rectangle "GitHub\n(OAuth provider)" as github
+rectangle "Prometheus\n(operator's scraper)" as prom
+
+owner --> catena : registers apps, manages keys,\nviews and verifies events\n(HTTPS, browser)
+app --> catena : pushes audit events\n(HTTPS POST /v1/events, API key)
+catena --> github : sign-in\n(OAuth 2.0, HTTPS)
+prom --> catena : scrapes metrics\n(HTTP GET /metrics)
+
+legend right
+  Blue box = the system being built.
+  Every other box is outside it.
+endlegend
+@enduml

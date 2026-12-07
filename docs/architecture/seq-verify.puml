@@ -1,0 +1,34 @@
+@startuml seq-verify
+title Verify: GET /v1/environments/{env_id}/chain/verify
+autonumber
+actor "App owner" as owner
+participant "web" as web
+participant "api: verify" as api
+database "PostgreSQL" as db
+
+owner -> web : click "Verify chain"
+web -> api : GET .../chain/verify (session cookie)
+api -> db : check environment belongs to\nuser's workspace (else 404)
+api -> db : SELECT seq, head_hash FROM chain_heads
+api -> api : expected_prev = 32 zero bytes, expected_seq = 1
+loop pages of 1000 events ORDER BY seq
+  api -> db : SELECT ... WHERE seq >= next
+  loop each event
+    alt seq != expected_seq
+      api --> web : {ok: false, broken_seq, reason: "gap"}
+    else prev_hash != expected_prev
+      api --> web : {ok: false, broken_seq, reason: "prev_hash_mismatch"}
+    else SHA-256(prev_hash || JCS(record)) != hash
+      api --> web : {ok: false, broken_seq, reason: "hash_mismatch"}
+    end
+    api -> api : expected_prev = hash; expected_seq++
+  end
+end
+alt last seq/hash differ from chain_heads
+  api --> web : {ok: false, broken_seq, reason: "head_mismatch"}
+else
+  api --> web : {ok: true, checked: N, head_hash}
+end
+web --> owner : green "Chain OK" or red "Broken at seq N"
+note right of api : Failures increment\ncatena_chain_verify_failures_total
+@enduml

@@ -1,0 +1,42 @@
+@startuml seq-onboarding
+title Onboarding: sign in, add app, copy key, first event (target: under 5 minutes)
+autonumber
+actor "App owner" as owner
+participant "web (Next.js)" as web
+participant "api (Go)" as api
+database "PostgreSQL" as db
+participant "GitHub" as gh
+participant "Client app (SDK)" as app
+
+owner -> web : open dashboard
+web -> api : GET /v1/me (proxied)
+api --> web : 401 no session
+owner -> api : GET /auth/github/login (via web)
+api --> owner : 302 to GitHub + state cookie
+owner -> gh : authorize
+gh --> owner : 302 /auth/github/callback?code&state
+owner -> api : callback (via web)
+api -> gh : exchange code, GET /user
+api -> db : upsert user; first sign-in creates\nworkspace + Owner membership
+api -> db : insert session (SHA-256 of token);\nself-audit "user.signed_in"
+api --> owner : Set-Cookie catena_session (HttpOnly, Lax); 302 /apps
+note over owner, api : With DEV_SESSION_TOKEN set (ADR 0009),\nsteps 3-11 are skipped: the proxy adds the cookie.
+
+owner -> web : Add app (name, env "prod", kind live)
+web -> api : POST /v1/apps (Origin checked)
+api -> db : BEGIN; insert app, environment,\nchain_heads(seq 0, zero hash), api_key (hash only);\nself-audit "app.created", "api_key.created"; COMMIT
+api --> web : 201 app + environment + full key (once)
+web --> owner : key reveal, copy button,\n"I've stored this key" confirmation
+web --> owner : setup snippet (SDK / curl)\nwith CATENA_API_KEY
+
+loop every 2 s until first_event_at is set
+  web -> api : GET /v1/environments/{id}/status
+  api --> web : first_event_at = null
+end
+owner -> app : set CATENA_API_KEY, run
+app -> api : POST /v1/events (Bearer key)
+api --> app : 200 [{status: created, seq: 1}]
+web -> api : GET .../status
+api --> web : first_event_at = t
+web --> owner : "First event received" (green)
+@enduml

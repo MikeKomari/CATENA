@@ -1,0 +1,108 @@
+@startuml erd
+title Catena Audit - data model (PostgreSQL 17)
+hide circle
+skinparam linetype ortho
+
+entity users {
+  * id : uuid <<PK>>
+  --
+  github_id : bigint <<unique, null for dev user>>
+  * login : text
+  name : text
+  avatar_url : text
+  * created_at : timestamptz
+}
+entity workspaces {
+  * id : uuid <<PK>>
+  --
+  * name : text
+  * created_at : timestamptz
+}
+entity workspace_members {
+  * workspace_id : uuid <<PK, FK>>
+  * user_id : uuid <<PK, FK>>
+  --
+  * role : text  ('owner' only in v1)
+  * created_at : timestamptz
+}
+entity sessions {
+  * token_hash : bytea <<PK>> (SHA-256)
+  --
+  * user_id : uuid <<FK>>
+  * created_at : timestamptz
+  * expires_at : timestamptz
+  last_seen_at : timestamptz
+}
+entity apps {
+  * id : uuid <<PK>>
+  --
+  * workspace_id : uuid <<FK>>
+  * name : text
+  * slug : text  (unique per workspace)
+  * is_system : boolean  (self-audit app; no keys allowed)
+  * created_by : uuid <<FK users>>
+  * created_at : timestamptz
+}
+entity environments {
+  * id : uuid <<PK>>
+  --
+  * app_id : uuid <<FK>>
+  * name : text  (unique per app)
+  * kind : text  ('live' | 'test')
+  * created_at : timestamptz
+}
+entity chain_heads {
+  * environment_id : uuid <<PK, FK>>
+  --
+  * seq : bigint  (0 at genesis)
+  * head_hash : bytea  (32 zero bytes at genesis)
+  * updated_at : timestamptz
+}
+entity api_keys {
+  * id : uuid <<PK>>
+  --
+  * environment_id : uuid <<FK>>
+  * key_hash : text <<unique>> (hex SHA-256)
+  * prefix : text  ('ctn_live_' | 'ctn_test_')
+  * last4 : text
+  * created_by : uuid <<FK users>>
+  * created_at : timestamptz
+  last_used_at : timestamptz
+  revoked_at : timestamptz
+}
+entity events {
+  * environment_id : uuid <<PK, FK>>
+  * seq : bigint <<PK>>
+  --
+  * event_id : uuid  (unique per environment)
+  * occurred_at : timestamptz
+  * received_at : timestamptz
+  * actor_type : text
+  * actor_id : text
+  actor_display : text
+  * action : text
+  * target_type : text
+  * target_id : text
+  target_display : text
+  * outcome : text
+  context : jsonb
+  metadata : jsonb
+  * request_hash : bytea  (idempotency check)
+  * prev_hash : bytea
+  * hash : bytea
+}
+
+users ||--o{ workspace_members
+workspaces ||--o{ workspace_members
+users ||--o{ sessions
+workspaces ||--o{ apps
+apps ||--o{ environments
+environments ||--|| chain_heads
+environments ||--o{ api_keys
+environments ||--o{ events
+
+legend right
+  events: append-only. The catena_app role has INSERT and SELECT only,
+  and a trigger rejects UPDATE and DELETE for every role.
+endlegend
+@enduml
