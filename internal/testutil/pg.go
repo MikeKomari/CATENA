@@ -157,3 +157,6 @@ func NewDB(t *testing.T) *DB {
 	})
 	return d
 }
+
+// URL returns a DSN for dbname as user on the shared cluster (superuser when user is empty).
+func (c *Cluster) URL(dbname, user, pw string) string { return c.url(dbname, user, pw) }
