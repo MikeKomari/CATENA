@@ -46,7 +46,7 @@ func (c Config) SecureCookies() bool {
 		return true
 	}
 	host := u.Hostname()
-	return !(u.Scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1"))
+	return u.Scheme != "http" || (host != "localhost" && host != "127.0.0.1" && host != "::1")
 }
 
 // Load reads the environment. getenv is os.Getenv in production; tests pass a map lookup.

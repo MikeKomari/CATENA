@@ -105,7 +105,7 @@ func (h *harness) do(method, path, session string, body any, opts ...reqOpt) (*h
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, _ := io.ReadAll(resp.Body)
 	return resp, out
 }

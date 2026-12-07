@@ -30,7 +30,7 @@ func MigrateUp(ownerDSN string) error {
 	if err != nil {
 		return err
 	}
-	defer m.Close()
+	defer func() { _, _ = m.Close() }()
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("migrate up: %w", err)
 	}
@@ -43,7 +43,7 @@ func MigrateVersion(ownerDSN string) (uint, bool, error) {
 	if err != nil {
 		return 0, false, err
 	}
-	defer m.Close()
+	defer func() { _, _ = m.Close() }()
 	v, dirty, err := m.Version()
 	if errors.Is(err, migrate.ErrNilVersion) {
 		return 0, false, nil
@@ -57,7 +57,7 @@ func MigrateForce(ownerDSN string, version int) error {
 	if err != nil {
 		return err
 	}
-	defer m.Close()
+	defer func() { _, _ = m.Close() }()
 	return m.Force(version)
 }
 

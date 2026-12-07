@@ -45,14 +45,7 @@ func buildChain(t *testing.T, n int) *fakeChain {
 		}
 		reqHash, _ := r.RequestHash()
 		p := insertParams(r, reqHash, prev, h)
-		f.events = append(f.events, store.Event{
-			EnvironmentID: p.EnvironmentID, Seq: p.Seq, EventID: p.EventID,
-			OccurredAt: p.OccurredAt, ReceivedAt: p.ReceivedAt,
-			ActorType: p.ActorType, ActorID: p.ActorID, ActorDisplay: p.ActorDisplay,
-			Action: p.Action, TargetType: p.TargetType, TargetID: p.TargetID, TargetDisplay: p.TargetDisplay,
-			Outcome: p.Outcome, Context: p.Context, Metadata: p.Metadata,
-			RequestHash: p.RequestHash, PrevHash: p.PrevHash, Hash: p.Hash,
-		})
+		f.events = append(f.events, store.Event(p))
 		prev = h
 	}
 	f.head = store.GetChainHeadRow{Seq: int64(n), HeadHash: prev}

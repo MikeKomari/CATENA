@@ -83,7 +83,7 @@ func (s *Service) ListApps(ctx context.Context, workspaceID uuid.UUID, cursor st
 		return Page[store.App]{}, err
 	}
 	rows, err := store.New(s.Pool).ListApps(ctx, store.ListAppsParams{
-		WorkspaceID: workspaceID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1),
+		WorkspaceID: workspaceID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1), //nolint:gosec // limit is validated to 1-200 by the handler
 	})
 	if err != nil {
 		return Page[store.App]{}, err
@@ -110,7 +110,7 @@ func (s *Service) ListEnvironments(ctx context.Context, workspaceID, appID uuid.
 		return Page[store.Environment]{}, err
 	}
 	rows, err := store.New(s.Pool).ListEnvironments(ctx, store.ListEnvironmentsParams{
-		AppID: appID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1),
+		AppID: appID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1), //nolint:gosec // limit is validated to 1-200 by the handler
 	})
 	if err != nil {
 		return Page[store.Environment]{}, err
@@ -137,7 +137,7 @@ func (s *Service) ListKeys(ctx context.Context, workspaceID, envID uuid.UUID, cu
 		return Page[store.ApiKey]{}, err
 	}
 	rows, err := store.New(s.Pool).ListAPIKeys(ctx, store.ListAPIKeysParams{
-		EnvironmentID: envID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1),
+		EnvironmentID: envID, CursorCreatedAt: t, CursorID: id, Lim: int32(limit + 1), //nolint:gosec // limit is validated to 1-200 by the handler
 	})
 	if err != nil {
 		return Page[store.ApiKey]{}, err
@@ -171,7 +171,7 @@ func (s *Service) ListEvents(ctx context.Context, workspaceID, envID uuid.UUID, 
 	rows, err := store.New(s.Pool).ListEvents(ctx, store.ListEventsParams{
 		EnvironmentID: envID, ActorID: f.ActorID, Action: f.Action, TargetType: f.TargetType,
 		TargetID: f.TargetID, Outcome: f.Outcome, OccurredFrom: f.From, OccurredTo: f.To,
-		BeforeSeq: before, Lim: int32(limit + 1),
+		BeforeSeq: before, Lim: int32(limit + 1), //nolint:gosec // limit is validated to 1-200 by the handler
 	})
 	if err != nil {
 		return Page[chain.Stored]{}, err

@@ -68,7 +68,7 @@ func (o *OAuth) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := base64.RawURLEncoding.EncodeToString(b[:])
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is off only for http://localhost (ADR 0007)
 		Name: stateCookie, Value: state, Path: "/auth/github", MaxAge: 600,
 		HttpOnly: true, Secure: o.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode,
 	})
@@ -90,7 +90,7 @@ func (o *OAuth) Callback(w http.ResponseWriter, r *http.Request) {
 	c, err := r.Cookie(stateCookie)
 	state := r.URL.Query().Get("state")
 	code := r.URL.Query().Get("code")
-	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: "/auth/github", MaxAge: -1, HttpOnly: true, Secure: o.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: stateCookie, Value: "", Path: "/auth/github", MaxAge: -1, HttpOnly: true, Secure: o.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode}) //nolint:gosec // Secure is off only for http://localhost (ADR 0007)
 	if err != nil || state == "" || code == "" || len(code) > 512 ||
 		subtle.ConstantTimeCompare([]byte(c.Value), []byte(state)) != 1 {
 		httpx.Error(w, r, http.StatusBadRequest, httpx.TypeBadRequest, "Sign-in failed", "The sign-in request expired or was tampered with. Start again.")
@@ -139,7 +139,7 @@ func (o *OAuth) fetchUser(ctx context.Context, tok *oauth2.Token) (githubUser, e
 	if err != nil {
 		return githubUser{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return githubUser{}, fmt.Errorf("github /user returned %d", resp.StatusCode)
 	}

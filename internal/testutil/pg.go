@@ -28,7 +28,7 @@ import (
 const (
 	template = "catena_template"
 	ownerPW  = "owner-test-pw"
-	appPW    = "app-test-pw"
+	appPW    = "app-test-pw" //nolint:gosec // throwaway password for a disposable test container
 )
 
 // Cluster is a PostgreSQL server with the Catena template database migrated.
@@ -84,7 +84,7 @@ func start(ctx context.Context) (*Cluster, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer admin.Close(ctx)
+	defer func() { _ = admin.Close(ctx) }()
 	_, _ = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+template+" WITH (FORCE)")
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+template); err != nil {
 		return nil, err

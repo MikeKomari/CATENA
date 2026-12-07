@@ -23,7 +23,7 @@ func Bootstrap(ctx context.Context, superDSN, ownerDSN, appDSN string) error {
 	if err != nil {
 		return fmt.Errorf("connect as superuser: %w", err)
 	}
-	defer conn.Close(ctx)
+	defer func() { _ = conn.Close(ctx) }()
 
 	var dbName string
 	if err := conn.QueryRow(ctx, "SELECT current_database()").Scan(&dbName); err != nil {
