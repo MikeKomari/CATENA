@@ -60,7 +60,7 @@ audit.record({ actor: { type: "user", id: "usr_42" }, action: "user.login", targ
 
 v1 is built: ingest with idempotency, per-environment hash chain and verify, apps, environments and keys, GitHub sign-in (plus a dev-only token), the dashboard with onboarding, events and keys, the Node SDK, the Docker Compose stack and CI.
 
-v2 (branch `feat/v2`, [ADR 0011](docs/adr/0011-signed-checkpoints-and-offline-verify.md) accepted): Ed25519-signed checkpoints (hourly and on demand), event export as NDJSON (verifiable) and CSV (filtered), and `catena-verify`, an offline verifier that catches a full chain rewrite by someone with root on the VM. Optionally every checkpoint is committed to a private GitHub repository ([ADR 0012](docs/adr/0012-publish-checkpoints-to-github.md)), and security alerts go to a Slack or Discord channel ([ADR 0013](docs/adr/0013-alert-webhook.md)).
+v2 (branch `feat/v2`, [ADR 0011](docs/adr/0011-signed-checkpoints-and-offline-verify.md) accepted): Ed25519-signed checkpoints (hourly and on demand), event export as NDJSON (verifiable) and CSV (filtered), and `catena-verify`, an offline verifier that catches a full chain rewrite by someone with root on the VM. Optionally every checkpoint is committed to a private GitHub repository ([ADR 0012](docs/adr/0012-publish-checkpoints-to-github.md)), and security alerts go to a Slack or Discord channel ([ADR 0013](docs/adr/0013-alert-webhook.md)), including when a live app stops sending events ([ADR 0014](docs/adr/0014-silence-alert.md)).
 
 | Area | Where |
 |---|---|
