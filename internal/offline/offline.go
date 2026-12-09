@@ -12,6 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -185,4 +189,53 @@ func ReadCheckpoints(data []byte) ([]checkpoint.Checkpoint, error) {
 		list = []checkpoint.Checkpoint{one}
 	}
 	return list, nil
+}
+
+// ReadCheckpointDir reads every *.json checkpoint file under dir, such as a
+// clone of the repository checkpoints are published to (ADR 0012). The .git
+// folder is skipped.
+func ReadCheckpointDir(dir string) ([]checkpoint.Checkpoint, error) {
+	var out []checkpoint.Checkpoint
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".json") {
+			return nil
+		}
+		data, err := os.ReadFile(path) //nolint:gosec // reading the user's own files is the point
+		if err != nil {
+			return err
+		}
+		list, err := ReadCheckpoints(data)
+		if err != nil {
+			return fmt.Errorf("%s: not a checkpoint file: %w", path, err)
+		}
+		out = append(out, list...)
+		return nil
+	})
+	return out, err
+}
+
+// PeekEnvironment reads the environment id from the first event of an
+// export and returns a reader that still yields the whole export.
+func PeekEnvironment(export io.Reader) (uuid.UUID, io.Reader, error) {
+	br := bufio.NewReaderSize(export, 64<<10)
+	first, err := br.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return uuid.Nil, nil, fmt.Errorf("read export: %w", err)
+	}
+	var head struct {
+		EnvironmentID uuid.UUID `json:"environment_id"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(first), &head); err != nil {
+		return uuid.Nil, nil, fmt.Errorf("line 1: not an event: %w", err)
+	}
+	return head.EnvironmentID, io.MultiReader(bytes.NewReader(first), br), nil
 }

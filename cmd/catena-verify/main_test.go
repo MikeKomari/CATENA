@@ -42,6 +42,23 @@ func TestRunExitCodes(t *testing.T) {
 	other, _ := checkpoint.NewSigner(bytes.Repeat([]byte{6}, ed25519.SeedSize))
 	otherPub := base64.StdEncoding.EncodeToString(other.PublicKey())
 
+	// A clone of the publish repository (ADR 0012): this environment's
+	// checkpoint, another environment's, a key file and a .git folder.
+	repo := filepath.Join(dir, "repo")
+	cpOther, _ := s.Sign(uuid.New(), 1, h, time.Now())
+	rawOther, _ := json.Marshal(cpOther)
+	for path, data := range map[string][]byte{
+		filepath.Join("checkpoints", env.String(), "000000000001-"+cp.KeyID+".json"):        raw,
+		filepath.Join("checkpoints", cpOther.EnvironmentID.String(), "000000000001-x.json"): rawOther,
+		filepath.Join("keys", cp.KeyID+".pub"):                                              []byte(pub),
+		filepath.Join(".git", "junk.json"):                                                  []byte("not json"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(repo, path)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(repo, path), data)
+	}
+
 	cases := []struct {
 		name string
 		args []string
@@ -51,6 +68,9 @@ func TestRunExitCodes(t *testing.T) {
 		{"ok with checkpoint", []string{"-export", exportPath, "-checkpoint", cpPath, "-public-key", pub}, 0, "checkpoint seq 1 ok"},
 		{"ok without checkpoint warns", []string{"-export", exportPath}, 0, "only shows the export is self-consistent"},
 		{"wrong key fails", []string{"-export", exportPath, "-checkpoint", cpPath, "-public-key", otherPub}, 1, "FAILED"},
+		{"folder checks matching checkpoints", []string{"-export", exportPath, "-checkpoint", repo, "-public-key", pub}, 0, "skipped 1 checkpoints"},
+		{"folder with other key matches nothing", []string{"-export", exportPath, "-checkpoint", repo, "-public-key", otherPub}, 1, ""},
+		{"folder without key", []string{"-export", exportPath, "-checkpoint", repo}, 2, ""},
 		{"no export", []string{}, 2, ""},
 		{"checkpoint without key", []string{"-export", exportPath, "-checkpoint", cpPath}, 2, ""},
 		{"missing file", []string{"-export", filepath.Join(dir, "nope")}, 2, ""},
