@@ -49,9 +49,9 @@ type Service struct {
 	Metrics   *metrics.Metrics
 	Now       func() time.Time
 
-	kickOnce       sync.Once
-	kick           chan struct{}
-	keyPublished   atomic.Bool
+	kickOnce        sync.Once
+	kick            chan struct{}
+	keyPublished    atomic.Bool
 	failedPublishes atomic.Int32 // consecutive runs that hit a transport error
 }
 
