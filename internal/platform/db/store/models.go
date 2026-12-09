@@ -39,6 +39,16 @@ type ChainHead struct {
 	UpdatedAt     time.Time
 }
 
+type Checkpoint struct {
+	ID            uuid.UUID
+	EnvironmentID uuid.UUID
+	Seq           int64
+	HeadHash      []byte
+	IssuedAt      time.Time
+	KeyID         string
+	Signature     []byte
+}
+
 type Environment struct {
 	ID        uuid.UUID
 	AppID     uuid.UUID

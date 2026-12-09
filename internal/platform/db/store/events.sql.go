@@ -12,6 +12,84 @@ import (
 	"github.com/google/uuid"
 )
 
+const exportEvents = `-- name: ExportEvents :many
+SELECT environment_id, seq, event_id, occurred_at, received_at, actor_type, actor_id, actor_display, action, target_type, target_id, target_display, outcome, context, metadata, request_hash, prev_hash, hash FROM events
+WHERE environment_id = $1
+  AND ($2::text IS NULL OR actor_id = $2)
+  AND ($3::text IS NULL OR action = $3)
+  AND ($4::text IS NULL OR target_type = $4)
+  AND ($5::text IS NULL OR target_id = $5)
+  AND ($6::text IS NULL OR outcome = $6)
+  AND ($7::timestamptz IS NULL OR occurred_at >= $7)
+  AND ($8::timestamptz IS NULL OR occurred_at < $8)
+  AND seq > $9
+ORDER BY seq
+LIMIT $10
+`
+
+type ExportEventsParams struct {
+	EnvironmentID uuid.UUID
+	ActorID       *string
+	Action        *string
+	TargetType    *string
+	TargetID      *string
+	Outcome       *string
+	OccurredFrom  *time.Time
+	OccurredTo    *time.Time
+	AfterSeq      int64
+	Lim           int32
+}
+
+func (q *Queries) ExportEvents(ctx context.Context, arg ExportEventsParams) ([]Event, error) {
+	rows, err := q.db.Query(ctx, exportEvents,
+		arg.EnvironmentID,
+		arg.ActorID,
+		arg.Action,
+		arg.TargetType,
+		arg.TargetID,
+		arg.Outcome,
+		arg.OccurredFrom,
+		arg.OccurredTo,
+		arg.AfterSeq,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Event
+	for rows.Next() {
+		var i Event
+		if err := rows.Scan(
+			&i.EnvironmentID,
+			&i.Seq,
+			&i.EventID,
+			&i.OccurredAt,
+			&i.ReceivedAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.ActorDisplay,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.TargetDisplay,
+			&i.Outcome,
+			&i.Context,
+			&i.Metadata,
+			&i.RequestHash,
+			&i.PrevHash,
+			&i.Hash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const findEventsByIDs = `-- name: FindEventsByIDs :many
 SELECT event_id, seq, request_hash FROM events
 WHERE environment_id = $1 AND event_id = ANY($2::uuid[])
@@ -97,6 +175,22 @@ func (q *Queries) GetEventByEventID(ctx context.Context, arg GetEventByEventIDPa
 		&i.Hash,
 	)
 	return i, err
+}
+
+const getEventHashAtSeq = `-- name: GetEventHashAtSeq :one
+SELECT hash FROM events WHERE environment_id = $1 AND seq = $2
+`
+
+type GetEventHashAtSeqParams struct {
+	EnvironmentID uuid.UUID
+	Seq           int64
+}
+
+func (q *Queries) GetEventHashAtSeq(ctx context.Context, arg GetEventHashAtSeqParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getEventHashAtSeq, arg.EnvironmentID, arg.Seq)
+	var hash []byte
+	err := row.Scan(&hash)
+	return hash, err
 }
 
 const insertEvent = `-- name: InsertEvent :exec

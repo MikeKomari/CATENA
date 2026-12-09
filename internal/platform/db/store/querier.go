@@ -14,13 +14,18 @@ type Querier interface {
 	CountActiveKeys(ctx context.Context, environmentID uuid.UUID) (int64, error)
 	DeleteExpiredSessions(ctx context.Context) (int64, error)
 	DeleteSession(ctx context.Context, tokenHash []byte) error
+	// Environments whose head has moved past their newest checkpoint for this key.
+	EnvironmentsNeedingCheckpoint(ctx context.Context, keyID string) ([]EnvironmentsNeedingCheckpointRow, error)
+	ExportEvents(ctx context.Context, arg ExportEventsParams) ([]Event, error)
 	FindEventsByIDs(ctx context.Context, arg FindEventsByIDsParams) ([]FindEventsByIDsRow, error)
 	GetActiveKeyByHash(ctx context.Context, keyHash string) (GetActiveKeyByHashRow, error)
 	GetApp(ctx context.Context, arg GetAppParams) (App, error)
 	GetChainHead(ctx context.Context, environmentID uuid.UUID) (GetChainHeadRow, error)
+	GetCheckpointAt(ctx context.Context, arg GetCheckpointAtParams) (Checkpoint, error)
 	GetDevUser(ctx context.Context) (User, error)
 	GetEnvironmentScoped(ctx context.Context, arg GetEnvironmentScopedParams) (GetEnvironmentScopedRow, error)
 	GetEventByEventID(ctx context.Context, arg GetEventByEventIDParams) (Event, error)
+	GetEventHashAtSeq(ctx context.Context, arg GetEventHashAtSeqParams) ([]byte, error)
 	GetMembershipByUser(ctx context.Context, userID uuid.UUID) (GetMembershipByUserRow, error)
 	GetSessionPrincipal(ctx context.Context, tokenHash []byte) (GetSessionPrincipalRow, error)
 	GetSystemEnvironment(ctx context.Context, workspaceID uuid.UUID) (uuid.UUID, error)
@@ -28,13 +33,16 @@ type Querier interface {
 	InsertAPIKey(ctx context.Context, arg InsertAPIKeyParams) (ApiKey, error)
 	InsertApp(ctx context.Context, arg InsertAppParams) (App, error)
 	InsertChainHead(ctx context.Context, environmentID uuid.UUID) error
+	InsertCheckpoint(ctx context.Context, arg InsertCheckpointParams) (Checkpoint, error)
 	InsertEnvironment(ctx context.Context, arg InsertEnvironmentParams) (Environment, error)
 	InsertEvent(ctx context.Context, arg InsertEventParams) error
 	InsertMember(ctx context.Context, arg InsertMemberParams) error
 	InsertUser(ctx context.Context, arg InsertUserParams) (User, error)
 	InsertWorkspace(ctx context.Context, name string) (Workspace, error)
+	LatestCheckpoint(ctx context.Context, arg LatestCheckpointParams) (Checkpoint, error)
 	ListAPIKeys(ctx context.Context, arg ListAPIKeysParams) ([]ApiKey, error)
 	ListApps(ctx context.Context, arg ListAppsParams) ([]App, error)
+	ListCheckpoints(ctx context.Context, arg ListCheckpointsParams) ([]Checkpoint, error)
 	ListEnvironments(ctx context.Context, arg ListEnvironmentsParams) ([]Environment, error)
 	ListEvents(ctx context.Context, arg ListEventsParams) ([]Event, error)
 	ListEventsAfterSeq(ctx context.Context, arg ListEventsAfterSeqParams) ([]Event, error)
