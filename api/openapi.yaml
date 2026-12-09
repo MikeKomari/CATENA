@@ -1360,7 +1360,7 @@ components:
 
     CheckpointKey:
       type: object
-      required: [algorithm, key_id, public_key]
+      required: [algorithm, key_id, public_key, publishing]
       properties:
         algorithm:
           type: string
@@ -1371,6 +1371,9 @@ components:
         public_key:
           type: string
           description: Base64 (standard, padded) raw 32-byte Ed25519 public key.
+        publishing:
+          type: boolean
+          description: True when the operator has set up automatic copies of every checkpoint to a GitHub repository (ADR 0012). The repository itself is not disclosed.
 
     # ---------- Account ----------
     User:
