@@ -128,3 +128,28 @@ func TestPublishSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertWebhookSetting(t *testing.T) {
+	m := base()
+	m["ALERT_WEBHOOK_URL"] = "https://hooks.slack.com/services/T0/B0/s3cr3t"
+	if c, err := Load(env(m)); err != nil || c.AlertWebhookURL == "" {
+		t.Fatalf("https URL refused: %v", err)
+	}
+	for _, bad := range []string{"not a url", "ftp://x/s3cr3t", "https:///s3cr3t"} {
+		m["ALERT_WEBHOOK_URL"] = bad
+		_, err := Load(env(m))
+		if err == nil {
+			t.Errorf("%q accepted", bad)
+		} else if strings.Contains(err.Error(), "s3cr3t") {
+			t.Errorf("error echoes the URL: %v", err)
+		}
+	}
+	m["ALERT_WEBHOOK_URL"] = "http://localhost:9999/s3cr3t"
+	if _, err := Load(env(m)); err != nil {
+		t.Fatalf("http allowed in development: %v", err)
+	}
+	m["APP_ENV"] = "production"
+	if _, err := Load(env(m)); err == nil || !strings.Contains(err.Error(), "ALERT_WEBHOOK_URL must be https") || strings.Contains(err.Error(), "s3cr3t") {
+		t.Fatalf("production must require https without echoing the URL: %v", err)
+	}
+}

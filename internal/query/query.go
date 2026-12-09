@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mikekomari/catena-audit/internal/alert"
 	"github.com/mikekomari/catena-audit/internal/chain"
 	"github.com/mikekomari/catena-audit/internal/metrics"
 	"github.com/mikekomari/catena-audit/internal/platform/db/store"
@@ -32,6 +33,10 @@ var ErrBadCursor = errors.New("invalid cursor")
 type Service struct {
 	Pool    *pgxpool.Pool
 	Metrics *metrics.Metrics
+	// Alerts receives a message when verify finds a broken chain (ADR 0013).
+	Alerts alert.Sender
+	// WebOrigin builds dashboard links in alerts.
+	WebOrigin string
 }
 
 // Page is a page of items plus the cursor for the next one.
@@ -235,7 +240,8 @@ FROM chain_heads h WHERE h.environment_id = $1`, envID).
 // Verify walks the environment's chain. Failures increment
 // catena_chain_verify_failures_total.
 func (s *Service) Verify(ctx context.Context, workspaceID, envID uuid.UUID) (chain.VerifyResult, error) {
-	if _, err := s.Environment(ctx, workspaceID, envID); err != nil {
+	env, err := s.Environment(ctx, workspaceID, envID)
+	if err != nil {
 		return chain.VerifyResult{}, err
 	}
 	// One REPEATABLE READ snapshot: events appended while we walk must not
@@ -246,8 +252,12 @@ func (s *Service) Verify(ctx context.Context, workspaceID, envID uuid.UUID) (cha
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	res, err := chain.Verify(ctx, store.New(tx), envID)
-	if err == nil && !res.OK && s.Metrics != nil {
-		s.Metrics.ChainVerifyFailed.Inc()
+	if err == nil && !res.OK {
+		if s.Metrics != nil {
+			s.Metrics.ChainVerifyFailed.Inc()
+		}
+		alert.Send(s.Alerts, alert.ChainBroken(envID, res.BrokenSeq, res.Reason, "dashboard verify",
+			fmt.Sprintf("%s/apps/%s/env/%s/events", s.WebOrigin, env.AppID, envID)))
 	}
 	return res, err
 }

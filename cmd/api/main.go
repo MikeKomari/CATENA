@@ -2,6 +2,7 @@
 //
 //	api              serve
 //	api healthcheck  exit 0 if the local server answers /healthz (for container health checks)
+//	api alert-test   send a test message to ALERT_WEBHOOK_URL (ADR 0013); exit 0 if delivered
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mikekomari/catena-audit/internal/alert"
 	"github.com/mikekomari/catena-audit/internal/auth"
 	"github.com/mikekomari/catena-audit/internal/config"
 	"github.com/mikekomari/catena-audit/internal/httpapi"
@@ -25,6 +27,9 @@ import (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "alert-test" {
+		os.Exit(alertTest())
 	}
 	if err := run(); err != nil {
 		slog.Error("api stopped", "err", err)
@@ -80,6 +85,11 @@ func run() error {
 	} else {
 		log.Warn("CHECKPOINT_SIGNING_KEY is not set: signed checkpoints are off (ADR 0011)")
 	}
+	if api.Alerts != nil {
+		log.Info("security alerts on (ALERT_WEBHOOK_URL)")
+	} else {
+		log.Warn("ALERT_WEBHOOK_URL is not set: a broken chain is only visible in the dashboard, logs and metrics (ADR 0013)")
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -127,5 +137,32 @@ func healthcheck() int {
 	if res.StatusCode != http.StatusOK {
 		return 1
 	}
+	return 0
+}
+
+// alertTest sends one test alert and reports whether the webhook accepted it.
+func alertTest() int {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	cfg, err := config.Load(os.Getenv)
+	if err != nil {
+		log.Error("invalid configuration", "err", err)
+		return 1
+	}
+	if cfg.AlertWebhookURL == "" {
+		log.Error("ALERT_WEBHOOK_URL is not set")
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	w := &alert.Webhook{URL: cfg.AlertWebhookURL}
+	if err := w.Deliver(ctx, alert.Alert{
+		Key: "test", Title: "test message",
+		Fields: [][2]string{{"meaning", "alerts reach this channel; no action needed"}},
+		Link:   cfg.PublicWebOrigin,
+	}); err != nil {
+		log.Error("test alert not delivered", "err", err.Error())
+		return 1
+	}
+	log.Info("test alert delivered")
 	return 0
 }

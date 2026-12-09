@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/mikekomari/catena-audit/internal/auth"
+	"github.com/mikekomari/catena-audit/internal/alert"
 	"github.com/mikekomari/catena-audit/internal/checkpoint"
 	"github.com/mikekomari/catena-audit/internal/config"
 	"github.com/mikekomari/catena-audit/internal/httpx"
@@ -36,12 +37,20 @@ type Server struct {
 	OAuth   *OAuth
 	// Checkpoints is never nil; its Signer is nil when checkpoints are off.
 	Checkpoints *checkpoint.Service
+	// Alerts is nil when ALERT_WEBHOOK_URL is not set (ADR 0013).
+	Alerts *alert.Webhook
 }
 
 // New builds a Server with default services.
 func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, error) {
 	m := metrics.New()
-	cps := &checkpoint.Service{Pool: pool, Log: log, Metrics: m}
+	var alerts *alert.Webhook
+	var sender alert.Sender // stays a nil interface when alerts are off
+	if cfg.AlertWebhookURL != "" {
+		alerts = &alert.Webhook{URL: cfg.AlertWebhookURL, Log: log, Metrics: m}
+		sender = alerts
+	}
+	cps := &checkpoint.Service{Pool: pool, Log: log, Metrics: m, Alerts: sender}
 	if cfg.CheckpointsEnabled() {
 		signer, err := checkpoint.NewSigner(cfg.CheckpointSeed)
 		if err != nil {
@@ -62,10 +71,11 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, erro
 		Metrics: m,
 		Limiter: ratelimit.New(cfg.RateLimitRPS, cfg.RateLimitBurst),
 		Manage:  &manage.Service{Pool: pool},
-		Query:   &query.Service{Pool: pool, Metrics: m},
+		Query:   &query.Service{Pool: pool, Metrics: m, Alerts: sender, WebOrigin: cfg.PublicWebOrigin},
 		OAuth:   NewOAuth(cfg, pool, log),
 
 		Checkpoints: cps,
+		Alerts:      alerts,
 	}, nil
 }
 

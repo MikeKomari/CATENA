@@ -16,6 +16,7 @@ type Metrics struct {
 	ChainVerifyFailed prometheus.Counter
 	Checkpoints       *prometheus.CounterVec
 	CheckpointPublish *prometheus.CounterVec
+	Alerts            *prometheus.CounterVec
 }
 
 // New registers all collectors, plus Go runtime and process collectors.
@@ -51,9 +52,13 @@ func New() *Metrics {
 			Name: "catena_checkpoint_publish_total",
 			Help: "Checkpoint copies sent off the VM, by result: published, conflict, error.",
 		}, []string{"result"}),
+		Alerts: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "catena_alerts_total",
+			Help: "Security alerts, by result: sent, failed, suppressed (repeat within 6 h).",
+		}, []string{"result"}),
 	}
 	m.Registry.MustRegister(
-		m.EventsIngested, m.EventsRejected, m.IngestDuration, m.RateLimited, m.ChainVerifyFailed, m.Checkpoints, m.CheckpointPublish,
+		m.EventsIngested, m.EventsRejected, m.IngestDuration, m.RateLimited, m.ChainVerifyFailed, m.Checkpoints, m.CheckpointPublish, m.Alerts,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)

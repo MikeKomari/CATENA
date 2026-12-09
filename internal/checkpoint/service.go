@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/mikekomari/catena-audit/internal/alert"
 	"github.com/mikekomari/catena-audit/internal/chain"
 	"github.com/mikekomari/catena-audit/internal/metrics"
 	"github.com/mikekomari/catena-audit/internal/platform/db/store"
@@ -43,14 +44,19 @@ type Service struct {
 	Pool      *pgxpool.Pool
 	Signer    *Signer
 	Publisher Publisher
+	Alerts    alert.Sender // nil: no alerts (ADR 0013)
 	Log       *slog.Logger
 	Metrics   *metrics.Metrics
 	Now       func() time.Time
 
-	kickOnce     sync.Once
-	kick         chan struct{}
-	keyPublished atomic.Bool
+	kickOnce       sync.Once
+	kick           chan struct{}
+	keyPublished   atomic.Bool
+	failedPublishes atomic.Int32 // consecutive runs that hit a transport error
 }
+
+// publishFailingAfter is how many failed runs in a row raise an alert.
+const publishFailingAfter = 3
 
 func (s *Service) kickCh() chan struct{} {
 	s.kickOnce.Do(func() { s.kick = make(chan struct{}, 1) })
@@ -108,6 +114,9 @@ func (s *Service) Create(ctx context.Context, envID uuid.UUID) (Checkpoint, bool
 		s.count("unchanged")
 	case errors.As(err, new(*BrokenError)):
 		s.count("chain_broken")
+		var b *BrokenError
+		errors.As(err, &b)
+		alert.Send(s.Alerts, alert.ChainBroken(envID, b.Seq, b.Reason, "checkpoint run", ""))
 	case errors.Is(err, ErrEmptyChain):
 	default:
 		s.count("error")
@@ -306,9 +315,16 @@ func (s *Service) PublishPending(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		loc, err := s.Publisher.Publish(ctx, FromRow(r))
+		cp := FromRow(r)
+		loc, err := s.Publisher.Publish(ctx, cp)
 		if errors.Is(err, ErrConflict) {
 			s.publishFailed(ctx, err, "environment_id", r.EnvironmentID, "seq", r.Seq)
+			alert.Send(s.Alerts, alert.Alert{
+				Key:   "publish_conflict:" + target + ":" + CheckpointPath(cp),
+				Title: "checkpoint repository holds a different file (possible forgery)",
+				Fields: [][2]string{{"target", target}, {"path", CheckpointPath(cp)},
+					{"next step", "compare with git log in the repository; runbook: Publish checkpoints to GitHub"}},
+			})
 			continue
 		}
 		if err != nil {
@@ -323,6 +339,7 @@ func (s *Service) PublishPending(ctx context.Context) {
 		}
 		s.countPublish("published")
 	}
+	s.failedPublishes.Store(0)
 }
 
 func (s *Service) publishFailed(ctx context.Context, err error, attrs ...any) {
@@ -334,4 +351,12 @@ func (s *Service) publishFailed(ctx context.Context, err error, attrs ...any) {
 	}
 	s.countPublish("error")
 	s.Log.WarnContext(ctx, "checkpoint publish failed; will retry", attrs...)
+	if n := s.failedPublishes.Add(1); n >= publishFailingAfter {
+		alert.Send(s.Alerts, alert.Alert{
+			Key:   "publish_failing:" + s.Publisher.Target(),
+			Title: fmt.Sprintf("checkpoints are not reaching GitHub (%d runs in a row)", n),
+			Fields: [][2]string{{"target", s.Publisher.Target()}, {"last error", err.Error()},
+				{"next step", "runbook: Publish checkpoints to GitHub (token expired?)"}},
+		})
+	}
 }

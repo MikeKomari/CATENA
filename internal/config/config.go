@@ -47,6 +47,9 @@ type Config struct {
 	PublishRepo   string
 	PublishBranch string
 	PublishToken  string
+
+	// AlertWebhookURL receives security alerts (ADR 0013). A secret: never log it.
+	AlertWebhookURL string
 }
 
 // PublishEnabled reports whether checkpoints are copied to GitHub.
@@ -150,6 +153,18 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_REPO must look like owner/name"))
 	case !c.CheckpointsEnabled():
 		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_REPO needs CHECKPOINT_SIGNING_KEY: there is nothing to publish without signed checkpoints"))
+	}
+	if v := get("ALERT_WEBHOOK_URL", ""); v != "" {
+		// The URL embeds the channel's secret, so it is never echoed.
+		u, err := url.Parse(v)
+		switch {
+		case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
+			errs = append(errs, errors.New("ALERT_WEBHOOK_URL must be an http(s) URL"))
+		case c.Production() && u.Scheme != "https":
+			errs = append(errs, errors.New("ALERT_WEBHOOK_URL must be https when APP_ENV=production"))
+		default:
+			c.AlertWebhookURL = v
+		}
 	}
 	if !branchPattern.MatchString(c.PublishBranch) {
 		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_BRANCH must be a plain branch name"))

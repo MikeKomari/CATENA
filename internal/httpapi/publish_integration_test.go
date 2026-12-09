@@ -102,3 +102,41 @@ func TestOnDemandCheckpointIsPublishedWithoutWaitingForTheTimer(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+func TestPublishingAlertsAfterThreeFailedRunsAndOnConflict(t *testing.T) {
+	ctx := context.Background()
+	gh := testutil.NewFakeGitHub(t, "tok-abc")
+	hook := newChatHook(t)
+	h := newHarness(t, withPublish(gh), func(c *config.Config) { c.AlertWebhookURL = hook.URL })
+	s := h.signIn(1, "ada")
+	app := h.createApp(s, "LEXI")
+	h.ingest(app.Key.Key, event())
+	cp := h.checkpoint(s, app.Environment.ID, http.StatusCreated)
+
+	gh.SetFail(http.StatusUnauthorized) // token revoked
+	for i := 0; i < 2; i++ {
+		h.api.Checkpoints.PublishPending(ctx)
+	}
+	h.api.Alerts.Wait()
+	if n := len(hook.all()); n != 0 {
+		t.Fatalf("alerted after 2 failed runs: %d", n)
+	}
+	h.api.Checkpoints.PublishPending(ctx)
+	h.api.Alerts.Wait()
+	if texts := hook.all(); len(texts) != 1 || !strings.Contains(texts[0], "not reaching GitHub") || strings.Contains(texts[0], "tok-abc") {
+		t.Fatalf("want one failing alert without the token, got %q", texts)
+	}
+
+	// Someone else already wrote a different file at the checkpoint's path.
+	gh.SetFail(0)
+	gh.Files[repo+"@main:"+checkpoint.CheckpointPath(cp)] = []byte(`{"forged":true}`)
+	h.api.Checkpoints.PublishPending(ctx)
+	h.api.Alerts.Wait()
+	texts := hook.all()
+	if len(texts) != 2 || !strings.Contains(texts[1], "different file") || !strings.Contains(texts[1], checkpoint.CheckpointPath(cp)) {
+		t.Fatalf("want a conflict alert, got %q", texts)
+	}
+	if h.publications() != 0 {
+		t.Fatal("a conflicting checkpoint was recorded as published")
+	}
+}
