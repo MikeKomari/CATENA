@@ -12,14 +12,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/mikekomari/catena-audit/internal/auth"
 	"github.com/mikekomari/catena-audit/internal/alert"
+	"github.com/mikekomari/catena-audit/internal/auth"
 	"github.com/mikekomari/catena-audit/internal/checkpoint"
 	"github.com/mikekomari/catena-audit/internal/config"
 	"github.com/mikekomari/catena-audit/internal/httpx"
 	"github.com/mikekomari/catena-audit/internal/ingest"
 	"github.com/mikekomari/catena-audit/internal/manage"
 	"github.com/mikekomari/catena-audit/internal/metrics"
+	"github.com/mikekomari/catena-audit/internal/monitor"
 	"github.com/mikekomari/catena-audit/internal/platform/db/store"
 	"github.com/mikekomari/catena-audit/internal/query"
 	"github.com/mikekomari/catena-audit/internal/ratelimit"
@@ -39,6 +40,8 @@ type Server struct {
 	Checkpoints *checkpoint.Service
 	// Alerts is nil when ALERT_WEBHOOK_URL is not set (ADR 0013).
 	Alerts *alert.Webhook
+	// Silence is never nil; it does nothing without alerts (ADR 0014).
+	Silence *monitor.Silence
 }
 
 // New builds a Server with default services.
@@ -76,6 +79,10 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, erro
 
 		Checkpoints: cps,
 		Alerts:      alerts,
+		Silence: &monitor.Silence{
+			Pool: pool, Alerts: sender, Log: log,
+			After: cfg.AlertSilenceAfter, WebOrigin: cfg.PublicWebOrigin,
+		},
 	}, nil
 }
 

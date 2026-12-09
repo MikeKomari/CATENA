@@ -6,6 +6,7 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -51,6 +52,9 @@ type Querier interface {
 	LockChainHead(ctx context.Context, environmentID uuid.UUID) (LockChainHeadRow, error)
 	LockEnvironmentScoped(ctx context.Context, arg LockEnvironmentScopedParams) (LockEnvironmentScopedRow, error)
 	RevokeAPIKey(ctx context.Context, id uuid.UUID) (ApiKey, error)
+	// Live, non-system environments whose newest event was received before
+	// @before (ADR 0014). Reads each head event by primary key.
+	SilentEnvironments(ctx context.Context, before time.Time) ([]SilentEnvironmentsRow, error)
 	TouchAPIKey(ctx context.Context, id uuid.UUID) error
 	TouchSession(ctx context.Context, tokenHash []byte) error
 	// Checkpoints not yet copied to this target, oldest first (ADR 0012).

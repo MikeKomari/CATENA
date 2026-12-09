@@ -50,6 +50,9 @@ type Config struct {
 
 	// AlertWebhookURL receives security alerts (ADR 0013). A secret: never log it.
 	AlertWebhookURL string
+	// AlertSilenceAfter: alert when a live environment has had no events for
+	// this long (ADR 0014). 0 disables.
+	AlertSilenceAfter time.Duration
 }
 
 // PublishEnabled reports whether checkpoints are copied to GitHub.
@@ -166,6 +169,11 @@ func Load(getenv func(string) string) (Config, error) {
 			c.AlertWebhookURL = v
 		}
 	}
+	silence, err := time.ParseDuration(get("ALERT_SILENCE_AFTER", "48h"))
+	if err != nil || (silence != 0 && silence < time.Hour) {
+		errs = append(errs, errors.New("ALERT_SILENCE_AFTER must be a duration of at least 1h, or 0 to disable"))
+	}
+	c.AlertSilenceAfter = silence
 	if !branchPattern.MatchString(c.PublishBranch) {
 		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_BRANCH must be a plain branch name"))
 	}

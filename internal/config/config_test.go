@@ -153,3 +153,20 @@ func TestAlertWebhookSetting(t *testing.T) {
 		t.Fatalf("production must require https without echoing the URL: %v", err)
 	}
 }
+
+func TestAlertSilenceSetting(t *testing.T) {
+	m := base()
+	if c, err := Load(env(m)); err != nil || c.AlertSilenceAfter.Hours() != 48 {
+		t.Fatalf("default: %v %v", c.AlertSilenceAfter, err)
+	}
+	m["ALERT_SILENCE_AFTER"] = "0"
+	if c, err := Load(env(m)); err != nil || c.AlertSilenceAfter != 0 {
+		t.Fatalf("0 should disable: %v", err)
+	}
+	for _, bad := range []string{"30m", "soon", "-2h"} {
+		m["ALERT_SILENCE_AFTER"] = bad
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

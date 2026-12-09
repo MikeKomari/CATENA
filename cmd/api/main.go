@@ -86,7 +86,8 @@ func run() error {
 		log.Warn("CHECKPOINT_SIGNING_KEY is not set: signed checkpoints are off (ADR 0011)")
 	}
 	if api.Alerts != nil {
-		log.Info("security alerts on (ALERT_WEBHOOK_URL)")
+		log.Info("security alerts on (ALERT_WEBHOOK_URL)", "silence_after", cfg.AlertSilenceAfter.String())
+		go api.Silence.Loop(ctx)
 	} else {
 		log.Warn("ALERT_WEBHOOK_URL is not set: a broken chain is only visible in the dashboard, logs and metrics (ADR 0013)")
 	}
