@@ -47,7 +47,10 @@ func newHarness(t *testing.T, mutate ...func(*config.Config)) *harness {
 		m(&cfg)
 	}
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	api := httpapi.New(cfg, d.App, log)
+	api, err := httpapi.New(cfg, d.App, log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(api.Routes())
 	t.Cleanup(srv.Close)
 	return &harness{t: t, db: d, api: api, srv: srv}

@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"encoding/hex"
-	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -48,22 +46,6 @@ type createdKeyJSON struct {
 	EnvVar string `json:"env_var"`
 }
 
-type eventJSON struct {
-	EnvironmentID uuid.UUID       `json:"environment_id"`
-	Seq           int64           `json:"seq"`
-	EventID       uuid.UUID       `json:"event_id"`
-	OccurredAt    string          `json:"occurred_at"`
-	ReceivedAt    string          `json:"received_at"`
-	Actor         chain.Actor     `json:"actor"`
-	Action        string          `json:"action"`
-	Target        chain.Target    `json:"target"`
-	Outcome       string          `json:"outcome"`
-	Context       *chain.Context  `json:"context,omitempty"`
-	Metadata      json.RawMessage `json:"metadata,omitempty"`
-	PrevHash      string          `json:"prev_hash"`
-	Hash          string          `json:"hash"`
-}
-
 type listJSON[T any] struct {
 	Data       []T     `json:"data"`
 	NextCursor *string `json:"next_cursor"`
@@ -98,15 +80,7 @@ func toCreatedKey(k manage.CreatedKey) createdKeyJSON {
 	return createdKeyJSON{keyJSON: toKey(k.ApiKey), Key: k.Plain, EnvVar: "CATENA_API_KEY"}
 }
 
-func toEvent(s chain.Stored) eventJSON {
-	return eventJSON{
-		EnvironmentID: s.EnvironmentID, Seq: s.Seq, EventID: s.EventID,
-		OccurredAt: ts(s.OccurredAt), ReceivedAt: ts(s.ReceivedAt),
-		Actor: s.Actor, Action: s.Action, Target: s.Target, Outcome: s.Outcome,
-		Context: s.Context, Metadata: s.Metadata,
-		PrevHash: hex.EncodeToString(s.PrevHash), Hash: hex.EncodeToString(s.Hash),
-	}
-}
+func toEvent(s chain.Stored) chain.EventJSON { return chain.ToJSON(s) }
 
 func mapList[S, T any](p query.Page[S], f func(S) T) listJSON[T] {
 	out := listJSON[T]{Data: make([]T, 0, len(p.Data)), NextCursor: p.NextCursor}

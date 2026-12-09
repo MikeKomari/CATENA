@@ -65,9 +65,20 @@ func run() error {
 		log.Warn("GitHub OAuth is not configured; /auth/github/* will return 503")
 	}
 
+	api, err := httpapi.New(cfg, pool, log)
+	if err != nil {
+		return err
+	}
+	if api.Checkpoints.Signer != nil {
+		log.Info("signed checkpoints on", "key_id", api.Checkpoints.Signer.KeyID(), "interval", cfg.CheckpointInterval.String())
+		go api.Checkpoints.Loop(ctx, cfg.CheckpointInterval)
+	} else {
+		log.Warn("CHECKPOINT_SIGNING_KEY is not set: signed checkpoints are off (ADR 0011)")
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.New(cfg, pool, log).Routes(),
+		Handler:           api.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,

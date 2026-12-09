@@ -42,36 +42,30 @@ const PageSize = 1000
 // Verify recomputes every hash in the environment's chain, then checks the
 // last event against chain_heads. Full scan: O(events).
 func Verify(ctx context.Context, q Verifier, envID uuid.UUID) (VerifyResult, error) {
+	return VerifyFrom(ctx, q, envID, 0, Genesis)
+}
+
+// VerifyFrom recomputes the hashes of every event after afterSeq, trusting
+// afterHash as the hash of event afterSeq (Genesis for 0), then checks the
+// last event against chain_heads. Checked counts only the events walked.
+// Used to re-check just the events added since a signed checkpoint.
+func VerifyFrom(ctx context.Context, q Verifier, envID uuid.UUID, afterSeq int64, afterHash []byte) (VerifyResult, error) {
 	head, err := q.GetChainHead(ctx, envID)
 	if err != nil {
 		return VerifyResult{}, fmt.Errorf("read chain head: %w", err)
 	}
 	res := VerifyResult{HeadSeq: head.Seq, HeadHash: hex.EncodeToString(head.HeadHash)}
-	prev := Genesis
-	var last int64
+	prev := afterHash
+	last := afterSeq
 	for {
 		rows, err := q.ListEventsAfterSeq(ctx, store.ListEventsAfterSeqParams{EnvironmentID: envID, Seq: last, Limit: PageSize})
 		if err != nil {
 			return VerifyResult{}, fmt.Errorf("read events: %w", err)
 		}
 		for _, row := range rows {
-			fail := func(reason string) (VerifyResult, error) {
+			if reason := checkNext(row, last, prev); reason != "" {
 				res.BrokenSeq, res.Reason = last+1, reason
 				return res, nil
-			}
-			if row.Seq != last+1 {
-				return fail(ReasonGap)
-			}
-			if !bytes.Equal(row.PrevHash, prev) {
-				return fail(ReasonPrevHashMismatch)
-			}
-			s, err := FromRow(row)
-			if err != nil {
-				return fail(ReasonHashMismatch)
-			}
-			want, err := HashRecord(prev, s.Record)
-			if err != nil || !bytes.Equal(want, row.Hash) {
-				return fail(ReasonHashMismatch)
 			}
 			prev, last = row.Hash, row.Seq
 			res.Checked++
@@ -89,4 +83,23 @@ func Verify(ctx context.Context, q Verifier, envID uuid.UUID) (VerifyResult, err
 	}
 	res.OK = true
 	return res, nil
+}
+
+// checkNext reports why row cannot follow the event (last, prev), or "".
+func checkNext(row store.Event, last int64, prev []byte) string {
+	if row.Seq != last+1 {
+		return ReasonGap
+	}
+	if !bytes.Equal(row.PrevHash, prev) {
+		return ReasonPrevHashMismatch
+	}
+	s, err := FromRow(row)
+	if err != nil {
+		return ReasonHashMismatch
+	}
+	want, err := HashRecord(prev, s.Record)
+	if err != nil || !bytes.Equal(want, row.Hash) {
+		return ReasonHashMismatch
+	}
+	return ""
 }

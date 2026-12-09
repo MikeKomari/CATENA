@@ -1,0 +1,237 @@
+package checkpoint
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/mikekomari/catena-audit/internal/chain"
+	"github.com/mikekomari/catena-audit/internal/metrics"
+	"github.com/mikekomari/catena-audit/internal/platform/db/store"
+)
+
+// ErrDisabled means no signing key is configured.
+var ErrDisabled = errors.New("checkpoints are not configured")
+
+// ErrEmptyChain means there is nothing to checkpoint yet.
+var ErrEmptyChain = errors.New("the chain has no events yet")
+
+// BrokenError means verification failed, so nothing was signed.
+type BrokenError struct {
+	Seq    int64
+	Reason string
+}
+
+func (e *BrokenError) Error() string {
+	return fmt.Sprintf("chain broken at seq %d (%s); not signed", e.Seq, e.Reason)
+}
+
+// Service creates and lists checkpoints. Signer nil means disabled.
+type Service struct {
+	Pool    *pgxpool.Pool
+	Signer  *Signer
+	Log     *slog.Logger
+	Metrics *metrics.Metrics
+	Now     func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) count(result string) {
+	if s.Metrics != nil {
+		s.Metrics.Checkpoints.WithLabelValues(result).Inc()
+	}
+}
+
+// FromRow renders a stored checkpoint.
+func FromRow(r store.Checkpoint) Checkpoint {
+	return Checkpoint{
+		Version: Version, EnvironmentID: r.EnvironmentID, Seq: r.Seq,
+		HeadHash:  hex.EncodeToString(r.HeadHash),
+		IssuedAt:  chain.FormatTime(r.IssuedAt),
+		KeyID:     r.KeyID,
+		Signature: base64.StdEncoding.EncodeToString(r.Signature),
+	}
+}
+
+// Create checkpoints the environment's current head. It returns the newest
+// checkpoint with created=false when that already covers the head. Callers
+// must have checked that the environment belongs to the caller's workspace.
+func (s *Service) Create(ctx context.Context, envID uuid.UUID) (Checkpoint, bool, error) {
+	if s.Signer == nil {
+		return Checkpoint{}, false, ErrDisabled
+	}
+	cp, created, err := s.create(ctx, envID)
+	switch {
+	case err == nil && created:
+		s.count("created")
+	case err == nil:
+		s.count("unchanged")
+	case errors.As(err, new(*BrokenError)):
+		s.count("chain_broken")
+	case errors.Is(err, ErrEmptyChain):
+	default:
+		s.count("error")
+	}
+	return cp, created, err
+}
+
+func (s *Service) create(ctx context.Context, envID uuid.UUID) (Checkpoint, bool, error) {
+	keyID := s.Signer.KeyID()
+
+	// Verify inside one REPEATABLE READ snapshot, so the head we sign is the
+	// head we checked. Events are append-only, so the hash at that seq can
+	// never legitimately change after the snapshot ends.
+	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	q := store.New(tx)
+
+	head, err := q.GetChainHead(ctx, envID)
+	if err != nil {
+		return Checkpoint{}, false, fmt.Errorf("read chain head: %w", err)
+	}
+	if head.Seq == 0 {
+		return Checkpoint{}, false, ErrEmptyChain
+	}
+
+	afterSeq, afterHash := int64(0), chain.Genesis
+	latest, err := q.LatestCheckpoint(ctx, store.LatestCheckpointParams{EnvironmentID: envID, KeyID: keyID})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return Checkpoint{}, false, fmt.Errorf("read latest checkpoint: %w", err)
+	default:
+		// The event the last checkpoint names must still carry its hash.
+		hash, err := q.GetEventHashAtSeq(ctx, store.GetEventHashAtSeqParams{EnvironmentID: envID, Seq: latest.Seq})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !bytes.Equal(hash, latest.HeadHash)) {
+			return Checkpoint{}, false, &BrokenError{Seq: latest.Seq, Reason: "checkpoint_mismatch"}
+		}
+		if err != nil {
+			return Checkpoint{}, false, fmt.Errorf("read checkpointed event: %w", err)
+		}
+		if latest.Seq == head.Seq {
+			return FromRow(latest), false, nil
+		}
+		afterSeq, afterHash = latest.Seq, latest.HeadHash
+	}
+
+	res, err := chain.VerifyFrom(ctx, q, envID, afterSeq, afterHash)
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	if !res.OK {
+		return Checkpoint{}, false, &BrokenError{Seq: res.BrokenSeq, Reason: res.Reason}
+	}
+	_ = tx.Rollback(ctx)
+
+	cp, err := s.Signer.Sign(envID, head.Seq, head.HeadHash, s.now())
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	sig, err := base64.StdEncoding.DecodeString(cp.Signature)
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	issued, err := time.Parse(chain.TimeLayout, cp.IssuedAt)
+	if err != nil {
+		return Checkpoint{}, false, err
+	}
+	w := store.New(s.Pool)
+	row, err := w.InsertCheckpoint(ctx, store.InsertCheckpointParams{
+		EnvironmentID: envID, Seq: head.Seq, HeadHash: head.HeadHash,
+		IssuedAt: issued, KeyID: keyID, Signature: sig,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Someone else checkpointed this head at the same moment.
+		existing, err := w.GetCheckpointAt(ctx, store.GetCheckpointAtParams{EnvironmentID: envID, Seq: head.Seq, KeyID: keyID})
+		if err != nil {
+			return Checkpoint{}, false, fmt.Errorf("read concurrent checkpoint: %w", err)
+		}
+		return FromRow(existing), false, nil
+	}
+	if err != nil {
+		return Checkpoint{}, false, fmt.Errorf("store checkpoint: %w", err)
+	}
+	return FromRow(row), true, nil
+}
+
+// List returns checkpoints newest first. beforeSeq 0 means from the newest.
+func (s *Service) List(ctx context.Context, envID uuid.UUID, beforeSeq int64, limit int) ([]Checkpoint, error) {
+	var before *int64
+	if beforeSeq > 0 {
+		before = &beforeSeq
+	}
+	rows, err := store.New(s.Pool).ListCheckpoints(ctx, store.ListCheckpointsParams{
+		EnvironmentID: envID, BeforeSeq: before, Lim: int32(limit), //nolint:gosec // limit is validated to 1-201 by the caller
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Checkpoint, len(rows))
+	for i, r := range rows {
+		out[i] = FromRow(r)
+	}
+	return out, nil
+}
+
+// RunAll checkpoints every environment whose head has moved past its newest
+// checkpoint. A broken chain is logged and skipped; it never stops the rest.
+func (s *Service) RunAll(ctx context.Context) {
+	if s.Signer == nil {
+		return
+	}
+	rows, err := store.New(s.Pool).EnvironmentsNeedingCheckpoint(ctx, s.Signer.KeyID())
+	if err != nil {
+		s.Log.ErrorContext(ctx, "checkpoint scan failed", "err", err)
+		return
+	}
+	for _, r := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		_, _, err := s.Create(ctx, r.EnvironmentID)
+		var broken *BrokenError
+		switch {
+		case errors.As(err, &broken):
+			s.Log.ErrorContext(ctx, "chain verification failed; checkpoint not signed",
+				"environment_id", r.EnvironmentID, "broken_seq", broken.Seq, "reason", broken.Reason)
+		case err != nil:
+			s.Log.ErrorContext(ctx, "checkpoint failed", "environment_id", r.EnvironmentID, "err", err)
+		}
+	}
+}
+
+// Loop runs RunAll every interval until ctx ends. The first run waits one
+// interval, so a restart loop cannot hammer the database.
+func (s *Service) Loop(ctx context.Context, interval time.Duration) {
+	if s.Signer == nil || interval <= 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.RunAll(ctx)
+		}
+	}
+}

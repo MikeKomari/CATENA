@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Config is the API server configuration.
@@ -31,7 +34,16 @@ type Config struct {
 
 	RateLimitRPS   float64
 	RateLimitBurst int
+
+	// CheckpointSeed is the 32-byte Ed25519 seed from CHECKPOINT_SIGNING_KEY
+	// (base64). Nil turns checkpoints off (ADR 0011). Never log it.
+	CheckpointSeed []byte
+	// CheckpointInterval is how often heads are checkpointed; 0 disables the loop.
+	CheckpointInterval time.Duration
 }
+
+// CheckpointsEnabled reports whether a signing key is configured.
+func (c Config) CheckpointsEnabled() bool { return len(c.CheckpointSeed) == ed25519.SeedSize }
 
 // Production reports whether APP_ENV=production.
 func (c Config) Production() bool { return c.AppEnv == "production" }
@@ -96,6 +108,21 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("RATE_LIMIT_BURST must be a positive integer"))
 	}
 	c.RateLimitRPS, c.RateLimitBurst = rps, burst
+
+	if v := get("CHECKPOINT_SIGNING_KEY", ""); v != "" {
+		seed, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(seed) != ed25519.SeedSize {
+			// The value itself is never echoed: it is a private key.
+			errs = append(errs, errors.New("CHECKPOINT_SIGNING_KEY must be 32 bytes, base64 encoded (openssl rand -base64 32)"))
+		} else {
+			c.CheckpointSeed = seed
+		}
+	}
+	interval, err := time.ParseDuration(get("CHECKPOINT_INTERVAL", "1h"))
+	if err != nil || (interval != 0 && interval < time.Minute) {
+		errs = append(errs, errors.New("CHECKPOINT_INTERVAL must be a duration of at least 1m, or 0 to disable"))
+	}
+	c.CheckpointInterval = interval
 
 	// ADR 0009: the static dev session must never exist in production.
 	if c.DevSessionToken != "" {

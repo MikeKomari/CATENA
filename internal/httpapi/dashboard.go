@@ -273,6 +273,20 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	f, ok := eventFilter(w, r)
+	if !ok {
+		return
+	}
+	p, err := s.Query.ListEvents(r.Context(), principal(r).WorkspaceID, id, f, cursor, limit)
+	if err != nil {
+		s.writeErr(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, mapList(p, toEvent))
+}
+
+// eventFilter reads the event search filters shared by list and export.
+func eventFilter(w http.ResponseWriter, r *http.Request) (query.EventFilter, bool) {
 	q := r.URL.Query()
 	opt := func(k string) *string {
 		if v := q.Get(k); v != "" {
@@ -286,24 +300,19 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	if f.Outcome != nil && *f.Outcome != "success" && *f.Outcome != "failure" {
 		httpx.Error(w, r, http.StatusBadRequest, httpx.TypeBadRequest, "Bad request", "outcome must be success or failure")
-		return
+		return f, false
 	}
 	for name, dst := range map[string]**time.Time{"from": &f.From, "to": &f.To} {
 		if v := q.Get(name); v != "" {
 			t, err := time.Parse(time.RFC3339Nano, v)
 			if err != nil {
 				httpx.Error(w, r, http.StatusBadRequest, httpx.TypeBadRequest, "Bad request", name+" must be an RFC 3339 timestamp")
-				return
+				return f, false
 			}
 			*dst = &t
 		}
 	}
-	p, err := s.Query.ListEvents(r.Context(), principal(r).WorkspaceID, id, f, cursor, limit)
-	if err != nil {
-		s.writeErr(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, mapList(p, toEvent))
+	return f, true
 }
 
 func (s *Server) getEvent(w http.ResponseWriter, r *http.Request) {

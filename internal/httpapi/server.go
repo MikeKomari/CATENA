@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/mikekomari/catena-audit/internal/auth"
+	"github.com/mikekomari/catena-audit/internal/checkpoint"
 	"github.com/mikekomari/catena-audit/internal/config"
 	"github.com/mikekomari/catena-audit/internal/httpx"
 	"github.com/mikekomari/catena-audit/internal/ingest"
@@ -33,11 +34,21 @@ type Server struct {
 	Manage  *manage.Service
 	Query   *query.Service
 	OAuth   *OAuth
+	// Checkpoints is never nil; its Signer is nil when checkpoints are off.
+	Checkpoints *checkpoint.Service
 }
 
 // New builds a Server with default services.
-func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
+func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, error) {
 	m := metrics.New()
+	cps := &checkpoint.Service{Pool: pool, Log: log, Metrics: m}
+	if cfg.CheckpointsEnabled() {
+		signer, err := checkpoint.NewSigner(cfg.CheckpointSeed)
+		if err != nil {
+			return nil, err
+		}
+		cps.Signer = signer
+	}
 	return &Server{
 		Config:  cfg,
 		Pool:    pool,
@@ -47,7 +58,9 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *Server {
 		Manage:  &manage.Service{Pool: pool},
 		Query:   &query.Service{Pool: pool, Metrics: m},
 		OAuth:   NewOAuth(cfg, pool, log),
-	}
+
+		Checkpoints: cps,
+	}, nil
 }
 
 // Routes returns the HTTP handler.
@@ -93,6 +106,10 @@ func (s *Server) Routes() http.Handler {
 		r.Get("/v1/environments/{env_id}/events", s.listEvents)
 		r.Get("/v1/environments/{env_id}/events/{event_id}", s.getEvent)
 		r.Get("/v1/environments/{env_id}/chain/verify", s.verifyChain)
+		r.Get("/v1/environments/{env_id}/events/export", s.exportEvents)
+		r.Get("/v1/environments/{env_id}/checkpoints", s.listCheckpoints)
+		r.Post("/v1/environments/{env_id}/checkpoints", s.createCheckpoint)
+		r.Get("/v1/checkpoint-key", s.getCheckpointKey)
 	})
 	return r
 }

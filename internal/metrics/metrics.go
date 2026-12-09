@@ -14,6 +14,7 @@ type Metrics struct {
 	IngestDuration    prometheus.Histogram
 	RateLimited       prometheus.Counter
 	ChainVerifyFailed prometheus.Counter
+	Checkpoints       *prometheus.CounterVec
 }
 
 // New registers all collectors, plus Go runtime and process collectors.
@@ -41,9 +42,13 @@ func New() *Metrics {
 			Name: "catena_chain_verify_failures_total",
 			Help: "Chain verifications that found a broken chain.",
 		}),
+		Checkpoints: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "catena_checkpoints_total",
+			Help: "Checkpoint attempts, by result: created, unchanged, chain_broken, error.",
+		}, []string{"result"}),
 	}
 	m.Registry.MustRegister(
-		m.EventsIngested, m.EventsRejected, m.IngestDuration, m.RateLimited, m.ChainVerifyFailed,
+		m.EventsIngested, m.EventsRejected, m.IngestDuration, m.RateLimited, m.ChainVerifyFailed, m.Checkpoints,
 		collectors.NewGoCollector(),
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 	)

@@ -62,3 +62,34 @@ func TestSecureCookies(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckpointSettings(t *testing.T) {
+	c, err := Load(env(base()))
+	if err != nil || c.CheckpointsEnabled() || c.CheckpointInterval.String() != "1h0m0s" {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+
+	m := base()
+	m["CHECKPOINT_SIGNING_KEY"] = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=" // 32 bytes of 0x07
+	m["CHECKPOINT_INTERVAL"] = "15m"
+	c, err = Load(env(m))
+	if err != nil || !c.CheckpointsEnabled() || c.CheckpointInterval.Minutes() != 15 {
+		t.Fatalf("set: %+v %v", c, err)
+	}
+
+	m["CHECKPOINT_SIGNING_KEY"] = "c2hvcnQ="
+	if _, err := Load(env(m)); err == nil || strings.Contains(err.Error(), "c2hvcnQ") {
+		t.Fatalf("short key must be refused without echoing it: %v", err)
+	}
+	m["CHECKPOINT_SIGNING_KEY"] = ""
+	for _, bad := range []string{"10s", "soon", "-1h"} {
+		m["CHECKPOINT_INTERVAL"] = bad
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("interval %q accepted", bad)
+		}
+	}
+	m["CHECKPOINT_INTERVAL"] = "0"
+	if c, err := Load(env(m)); err != nil || c.CheckpointInterval != 0 {
+		t.Fatalf("0 should disable the loop: %v", err)
+	}
+}
