@@ -99,6 +99,7 @@ The owner asked for v2 features on 2026-12-09. Each comes from the v1 out-of-sco
 | R-22 | Dashboard: export buttons on the events page; a checkpoints page with "Create checkpoint", download and the public key. | Must |
 | R-23 | Optional automatic copy of every checkpoint and the public key to a private GitHub repository, with retries and no overwrites ([ADR 0012](adr/0012-publish-checkpoints-to-github.md)). `catena-verify` accepts a clone of that repository. | Should |
 | R-24 | Optional security alerts to a Slack or Discord webhook for a broken chain, a conflicting published checkpoint and failing publishing, without event contents ([ADR 0013](adr/0013-alert-webhook.md)). | Should |
+| R-25 | Optional alert when a live environment that used to send events has been silent longer than a threshold (default 48 h) ([ADR 0014](adr/0014-silence-alert.md), proposed). | Should |
 
 Acceptance: after `make tamper-demo`-style tampering that also recomputes every later hash (so server-side verify says `ok`), `catena-verify` with a checkpoint taken before the tampering reports the change.
 

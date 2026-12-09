@@ -194,6 +194,17 @@ git -C catena-checkpoints log --diff-filter=MD --name-only --format=%h
 
 **If publishing fails:** read the API log line ("checkpoint publish failed"); HTTP 401 or 403 means the token expired or lost access (make a new one, step 3); 404 means the repository name or branch is wrong. Pending checkpoints are sent on the next run.
 
+## No events from an app
+
+- **Symptom:** an alert "no events from APP / ENV for N days" ([ADR 0014](adr/0014-silence-alert.md)), or the environment's Events page shows nothing recent.
+- **Check, in order:**
+  1. The app's hosting settings (Vercel → Project → Settings → Environment Variables): `CATENA_API_KEY` and `CATENA_ENDPOINT` exist for Production. The SDK turns itself off quietly when the key is missing.
+  2. The environment's Keys tab: the key the app uses is still active (not revoked).
+  3. The app's logs (Vercel → Logs): search for `[audit]`; CHROMIQ and LEXI log "disabled", "dropped" and "not recorded" lines there.
+  4. The environment's Setup → "Send test event" in the dashboard: if it arrives, Catena is fine and the problem is in the app.
+- **Fix:** restore the variable or create a new key, redeploy the app, then sign in once to produce an event. The alert re-arms on the next event.
+- **False alarm** (the app was simply unused): raise `ALERT_SILENCE_AFTER` in `.env.prod` (for example `96h`) or set it to `0`, then `make prod-up`.
+
 ## Rotate the signing key
 
 Do this if the key may have leaked or the VM was compromised. If the key is simply lost, do the same; nothing already signed is affected.
@@ -292,6 +303,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml run --rm --entrypoin
 | audit chain broken (possible tampering) | Verify or the hourly checkpoint run found an edited, missing or reordered event | [Chain verification fails](#chain-verification-fails) |
 | checkpoint repository holds a different file | Someone wrote a checkpoint under this key that the API did not sign | Security incident; check `git log` in the repository |
 | checkpoints are not reaching GitHub | Publishing failed three runs in a row | [Publish checkpoints to GitHub](#publish-checkpoints-to-github): usually an expired token |
+| no events from APP / ENV for N days | A live environment that used to send events has been quiet longer than `ALERT_SILENCE_AFTER` (default 48 h) | [No events from an app](#no-events-from-an-app) |
 
 The same alert repeats at most every 6 hours. Delivery results are in `catena_alerts_total{result}`. Alerts need the API running, so also keep an outside uptime check on `https://<domain>/` (any free uptime monitor).
 
