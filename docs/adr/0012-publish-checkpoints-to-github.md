@@ -1,6 +1,6 @@
 # 0012. Publish checkpoints to a private GitHub repository
 
-- **Status:** Proposed (built on `feat/v2`, awaiting owner acceptance)
+- **Status:** Accepted (owner, 2026-12-09)
 - **Date:** 2026-12-09
 
 ## Context

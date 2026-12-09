@@ -15,4 +15,4 @@ Each record explains one decision: the problem, what we chose, what we rejected 
 | [0009](0009-static-dev-session-token.md) | A static dev session token replaces GitHub sign-in during local development | Accepted | 2026-12-07 |
 | [0010](0010-single-vm-with-host-postgres.md) | Production runs on the owner's VM, using its PostgreSQL 16, behind Caddy | Accepted | 2026-12-09 |
 | [0011](0011-signed-checkpoints-and-offline-verify.md) | Signed checkpoints, a full export and an offline verifier | Accepted | 2026-12-09 |
-| [0012](0012-publish-checkpoints-to-github.md) | Publish checkpoints to a private GitHub repository | Proposed | 2026-12-09 |
+| [0012](0012-publish-checkpoints-to-github.md) | Publish checkpoints to a private GitHub repository | Accepted | 2026-12-09 |
