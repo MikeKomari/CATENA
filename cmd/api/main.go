@@ -71,6 +71,11 @@ func run() error {
 	}
 	if api.Checkpoints.Signer != nil {
 		log.Info("signed checkpoints on", "key_id", api.Checkpoints.Signer.KeyID(), "interval", cfg.CheckpointInterval.String())
+		if p := api.Checkpoints.Publisher; p != nil {
+			log.Info("publishing checkpoints off the VM", "target", p.Target())
+		} else {
+			log.Warn("CHECKPOINT_PUBLISH_REPO is not set: download checkpoints yourself and keep them off the VM (ADR 0012)")
+		}
 		go api.Checkpoints.Loop(ctx, cfg.CheckpointInterval)
 	} else {
 		log.Warn("CHECKPOINT_SIGNING_KEY is not set: signed checkpoints are off (ADR 0011)")

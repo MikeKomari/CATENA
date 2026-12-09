@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,12 +38,34 @@ func (e *BrokenError) Error() string {
 }
 
 // Service creates and lists checkpoints. Signer nil means disabled.
+// Publisher nil means checkpoints stay on the server only (ADR 0012).
 type Service struct {
-	Pool    *pgxpool.Pool
-	Signer  *Signer
-	Log     *slog.Logger
-	Metrics *metrics.Metrics
-	Now     func() time.Time
+	Pool      *pgxpool.Pool
+	Signer    *Signer
+	Publisher Publisher
+	Log       *slog.Logger
+	Metrics   *metrics.Metrics
+	Now       func() time.Time
+
+	kickOnce     sync.Once
+	kick         chan struct{}
+	keyPublished atomic.Bool
+}
+
+func (s *Service) kickCh() chan struct{} {
+	s.kickOnce.Do(func() { s.kick = make(chan struct{}, 1) })
+	return s.kick
+}
+
+// notify asks the loop to publish soon, without waiting for the next tick.
+func (s *Service) notify() {
+	if s.Publisher == nil {
+		return
+	}
+	select {
+	case s.kickCh() <- struct{}{}:
+	default:
+	}
 }
 
 func (s *Service) now() time.Time {
@@ -79,6 +103,7 @@ func (s *Service) Create(ctx context.Context, envID uuid.UUID) (Checkpoint, bool
 	switch {
 	case err == nil && created:
 		s.count("created")
+		s.notify()
 	case err == nil:
 		s.count("unchanged")
 	case errors.As(err, new(*BrokenError)):
@@ -218,20 +243,95 @@ func (s *Service) RunAll(ctx context.Context) {
 	}
 }
 
-// Loop runs RunAll every interval until ctx ends. The first run waits one
-// interval, so a restart loop cannot hammer the database.
+// Loop runs RunAll and PublishPending every interval until ctx ends, and
+// publishes right after a checkpoint is created on demand. The first
+// checkpoint run waits one interval, so a restart loop cannot hammer the
+// database; publishing catches up at start. interval 0 disables the timer.
 func (s *Service) Loop(ctx context.Context, interval time.Duration) {
-	if s.Signer == nil || interval <= 0 {
+	if s.Signer == nil {
 		return
 	}
-	t := time.NewTicker(interval)
-	defer t.Stop()
+	var tick <-chan time.Time
+	if interval > 0 {
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		tick = t.C
+	}
+	s.PublishPending(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case <-tick:
 			s.RunAll(ctx)
+			s.PublishPending(ctx)
+		case <-s.kickCh():
+			s.PublishPending(ctx)
 		}
 	}
+}
+
+func (s *Service) countPublish(result string) {
+	if s.Metrics != nil {
+		s.Metrics.CheckpointPublish.WithLabelValues(result).Inc()
+	}
+}
+
+// publishBatch bounds one run; the rest waits for the next tick.
+const publishBatch = 200
+
+// PublishPending copies the public key and every checkpoint not yet
+// published to the Publisher. It stops at the first transport error (the
+// destination is probably down) and retries on the next run. A conflict is
+// logged and skipped, never overwritten.
+func (s *Service) PublishPending(ctx context.Context) {
+	if s.Publisher == nil || s.Signer == nil {
+		return
+	}
+	target := s.Publisher.Target()
+	if !s.keyPublished.Load() {
+		if _, err := s.Publisher.PublishKey(ctx, s.Signer.KeyID(), s.Signer.PublicKey()); err != nil {
+			s.publishFailed(ctx, err, "key_id", s.Signer.KeyID())
+			return
+		}
+		s.keyPublished.Store(true)
+	}
+	q := store.New(s.Pool)
+	rows, err := q.UnpublishedCheckpoints(ctx, store.UnpublishedCheckpointsParams{Target: target, Lim: publishBatch})
+	if err != nil {
+		s.Log.ErrorContext(ctx, "checkpoint publish scan failed", "err", err)
+		return
+	}
+	for _, r := range rows {
+		if ctx.Err() != nil {
+			return
+		}
+		loc, err := s.Publisher.Publish(ctx, FromRow(r))
+		if errors.Is(err, ErrConflict) {
+			s.publishFailed(ctx, err, "environment_id", r.EnvironmentID, "seq", r.Seq)
+			continue
+		}
+		if err != nil {
+			s.publishFailed(ctx, err, "environment_id", r.EnvironmentID, "seq", r.Seq)
+			return
+		}
+		if err := q.InsertCheckpointPublication(ctx, store.InsertCheckpointPublicationParams{
+			CheckpointID: r.ID, Target: target, Location: loc,
+		}); err != nil {
+			s.Log.ErrorContext(ctx, "record checkpoint publication failed", "err", err)
+			return
+		}
+		s.countPublish("published")
+	}
+}
+
+func (s *Service) publishFailed(ctx context.Context, err error, attrs ...any) {
+	attrs = append(attrs, "target", s.Publisher.Target(), "err", err.Error())
+	if errors.Is(err, ErrConflict) {
+		s.countPublish("conflict")
+		s.Log.ErrorContext(ctx, "checkpoint publish conflict: destination holds a different file; not overwritten", attrs...)
+		return
+	}
+	s.countPublish("error")
+	s.Log.WarnContext(ctx, "checkpoint publish failed; will retry", attrs...)
 }

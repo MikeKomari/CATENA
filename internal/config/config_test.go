@@ -93,3 +93,38 @@ func TestCheckpointSettings(t *testing.T) {
 		t.Fatalf("0 should disable the loop: %v", err)
 	}
 }
+
+func TestPublishSettings(t *testing.T) {
+	key := "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+	m := base()
+	m["CHECKPOINT_SIGNING_KEY"] = key
+	m["CHECKPOINT_PUBLISH_REPO"] = "ada/catena-checkpoints"
+	m["CHECKPOINT_PUBLISH_TOKEN"] = "github_pat_secret"
+	c, err := Load(env(m))
+	if err != nil || !c.PublishEnabled() || c.PublishBranch != "main" {
+		t.Fatalf("set: %v", err)
+	}
+
+	cases := map[string]map[string]string{
+		"repo without token": {"CHECKPOINT_PUBLISH_TOKEN": ""},
+		"token without repo": {"CHECKPOINT_PUBLISH_REPO": ""},
+		"bad repo":           {"CHECKPOINT_PUBLISH_REPO": "https://github.com/ada/x"},
+		"no signing key":     {"CHECKPOINT_SIGNING_KEY": ""},
+		"bad branch":         {"CHECKPOINT_PUBLISH_BRANCH": "main; rm -rf"},
+	}
+	for name, over := range cases {
+		mm := map[string]string{}
+		for k, v := range m {
+			mm[k] = v
+		}
+		for k, v := range over {
+			mm[k] = v
+		}
+		_, err := Load(env(mm))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), "github_pat_secret") {
+			t.Errorf("%s: error echoes the token", name)
+		}
+	}
+}

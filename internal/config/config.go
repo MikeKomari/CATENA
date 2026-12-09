@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,21 @@ type Config struct {
 	CheckpointSeed []byte
 	// CheckpointInterval is how often heads are checkpointed; 0 disables the loop.
 	CheckpointInterval time.Duration
+
+	// Publishing checkpoints to a GitHub repository (ADR 0012). Empty repo
+	// means off. PublishToken is a secret: never log it.
+	PublishRepo   string
+	PublishBranch string
+	PublishToken  string
 }
+
+// PublishEnabled reports whether checkpoints are copied to GitHub.
+func (c Config) PublishEnabled() bool { return c.PublishRepo != "" && c.PublishToken != "" }
+
+var (
+	repoPattern   = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
+	branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,100}$`)
+)
 
 // CheckpointsEnabled reports whether a signing key is configured.
 func (c Config) CheckpointsEnabled() bool { return len(c.CheckpointSeed) == ed25519.SeedSize }
@@ -123,6 +138,22 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("CHECKPOINT_INTERVAL must be a duration of at least 1m, or 0 to disable"))
 	}
 	c.CheckpointInterval = interval
+
+	c.PublishRepo = get("CHECKPOINT_PUBLISH_REPO", "")
+	c.PublishToken = get("CHECKPOINT_PUBLISH_TOKEN", "")
+	c.PublishBranch = get("CHECKPOINT_PUBLISH_BRANCH", "main")
+	switch {
+	case c.PublishRepo == "" && c.PublishToken == "":
+	case c.PublishRepo == "" || c.PublishToken == "":
+		errs = append(errs, errors.New("set both CHECKPOINT_PUBLISH_REPO and CHECKPOINT_PUBLISH_TOKEN, or neither"))
+	case !repoPattern.MatchString(c.PublishRepo):
+		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_REPO must look like owner/name"))
+	case !c.CheckpointsEnabled():
+		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_REPO needs CHECKPOINT_SIGNING_KEY: there is nothing to publish without signed checkpoints"))
+	}
+	if !branchPattern.MatchString(c.PublishBranch) {
+		errs = append(errs, errors.New("CHECKPOINT_PUBLISH_BRANCH must be a plain branch name"))
+	}
 
 	// ADR 0009: the static dev session must never exist in production.
 	if c.DevSessionToken != "" {

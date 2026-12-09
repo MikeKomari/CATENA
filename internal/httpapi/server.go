@@ -48,6 +48,12 @@ func New(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) (*Server, erro
 			return nil, err
 		}
 		cps.Signer = signer
+		if cfg.PublishEnabled() {
+			cps.Publisher = &checkpoint.GitHub{
+				APIURL: cfg.GitHubAPIURL, Repo: cfg.PublishRepo,
+				Branch: cfg.PublishBranch, Token: cfg.PublishToken,
+			}
+		}
 	}
 	return &Server{
 		Config:  cfg,
