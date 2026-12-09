@@ -1,5 +1,5 @@
 # Catena Audit. Run `make help` for targets.
-.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo rewrite-demo verify-offline prod-env prod-up prod-down prod-logs prod-backup
+.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo rewrite-demo verify-offline prod-env prod-up prod-down prod-logs prod-alert-test prod-backup
 
 COMPOSE  := docker compose --env-file .env -f deploy/docker-compose.yml
 PROD     := docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml
@@ -77,6 +77,9 @@ prod-down: ## Stop production (data stays in PostgreSQL)
 
 prod-logs: ## Follow production logs
 	$(PROD) logs -f
+
+prod-alert-test: ## Send a test message to ALERT_WEBHOOK_URL from the running api
+	$(PROD) exec api /usr/local/bin/api alert-test
 
 prod-backup: ## Dump the Catena database to /var/backups/catena
 	@./scripts/backup.sh
