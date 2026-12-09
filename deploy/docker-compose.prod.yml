@@ -46,6 +46,7 @@ services:
       CHECKPOINT_PUBLISH_TOKEN: ${CHECKPOINT_PUBLISH_TOKEN:-}
       CHECKPOINT_PUBLISH_BRANCH: ${CHECKPOINT_PUBLISH_BRANCH:-main}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_SILENCE_AFTER: ${ALERT_SILENCE_AFTER:-48h}
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
