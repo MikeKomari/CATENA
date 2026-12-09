@@ -24,11 +24,11 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	cmd := "all"
+	cmd, args := "all", []string(nil)
 	if len(os.Args) > 1 {
-		cmd = os.Args[1]
+		cmd, args = os.Args[1], os.Args[2:]
 	}
-	if err := run(cmd, os.Args[2:], log); err != nil {
+	if err := run(cmd, args, log); err != nil {
 		log.Error("migrate failed", "command", cmd, "err", err)
 		os.Exit(1)
 	}
