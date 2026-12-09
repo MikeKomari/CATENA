@@ -17,4 +17,4 @@ Each record explains one decision: the problem, what we chose, what we rejected 
 | [0011](0011-signed-checkpoints-and-offline-verify.md) | Signed checkpoints, a full export and an offline verifier | Accepted | 2026-12-09 |
 | [0012](0012-publish-checkpoints-to-github.md) | Publish checkpoints to a private GitHub repository | Accepted | 2026-12-09 |
 | [0013](0013-alert-webhook.md) | Security alerts through one chat webhook | Accepted | 2026-12-09 |
-| [0014](0014-silence-alert.md) | Alert when a live environment stops sending events | Proposed | 2026-12-09 |
+| [0014](0014-silence-alert.md) | Alert when a live environment stops sending events | Accepted | 2026-12-09 |

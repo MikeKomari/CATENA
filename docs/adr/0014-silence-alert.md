@@ -1,6 +1,6 @@
 # 0014. Alert when a live environment stops sending events
 
-- **Status:** Proposed (built on `feat/v2`, awaiting owner acceptance)
+- **Status:** Accepted (owner, 2026-12-09)
 - **Date:** 2026-12-09
 - **Extends:** [ADR 0013](0013-alert-webhook.md) (same webhook, one more alert)
 
