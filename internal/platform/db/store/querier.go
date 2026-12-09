@@ -34,6 +34,7 @@ type Querier interface {
 	InsertApp(ctx context.Context, arg InsertAppParams) (App, error)
 	InsertChainHead(ctx context.Context, environmentID uuid.UUID) error
 	InsertCheckpoint(ctx context.Context, arg InsertCheckpointParams) (Checkpoint, error)
+	InsertCheckpointPublication(ctx context.Context, arg InsertCheckpointPublicationParams) error
 	InsertEnvironment(ctx context.Context, arg InsertEnvironmentParams) (Environment, error)
 	InsertEvent(ctx context.Context, arg InsertEventParams) error
 	InsertMember(ctx context.Context, arg InsertMemberParams) error
@@ -52,6 +53,8 @@ type Querier interface {
 	RevokeAPIKey(ctx context.Context, id uuid.UUID) (ApiKey, error)
 	TouchAPIKey(ctx context.Context, id uuid.UUID) error
 	TouchSession(ctx context.Context, tokenHash []byte) error
+	// Checkpoints not yet copied to this target, oldest first (ADR 0012).
+	UnpublishedCheckpoints(ctx context.Context, arg UnpublishedCheckpointsParams) ([]Checkpoint, error)
 	UpdateChainHead(ctx context.Context, arg UpdateChainHeadParams) error
 	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error
 	UpsertSession(ctx context.Context, arg UpsertSessionParams) error

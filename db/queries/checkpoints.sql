@@ -27,3 +27,16 @@ FROM chain_heads h
 WHERE h.seq > 0
   AND h.seq > COALESCE((SELECT max(c.seq) FROM checkpoints c
                         WHERE c.environment_id = h.environment_id AND c.key_id = @key_id), 0);
+
+-- name: UnpublishedCheckpoints :many
+-- Checkpoints not yet copied to this target, oldest first (ADR 0012).
+SELECT c.* FROM checkpoints c
+WHERE NOT EXISTS (SELECT 1 FROM checkpoint_publications p
+                  WHERE p.checkpoint_id = c.id AND p.target = @target)
+ORDER BY c.issued_at, c.environment_id, c.seq
+LIMIT @lim;
+
+-- name: InsertCheckpointPublication :exec
+INSERT INTO checkpoint_publications (checkpoint_id, target, location)
+VALUES ($1, $2, $3)
+ON CONFLICT (checkpoint_id, target) DO NOTHING;

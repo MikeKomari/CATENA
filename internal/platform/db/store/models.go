@@ -49,6 +49,13 @@ type Checkpoint struct {
 	Signature     []byte
 }
 
+type CheckpointPublication struct {
+	CheckpointID uuid.UUID
+	Target       string
+	Location     string
+	PublishedAt  time.Time
+}
+
 type Environment struct {
 	ID        uuid.UUID
 	AppID     uuid.UUID

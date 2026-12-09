@@ -109,6 +109,23 @@ func (q *Queries) InsertCheckpoint(ctx context.Context, arg InsertCheckpointPara
 	return i, err
 }
 
+const insertCheckpointPublication = `-- name: InsertCheckpointPublication :exec
+INSERT INTO checkpoint_publications (checkpoint_id, target, location)
+VALUES ($1, $2, $3)
+ON CONFLICT (checkpoint_id, target) DO NOTHING
+`
+
+type InsertCheckpointPublicationParams struct {
+	CheckpointID uuid.UUID
+	Target       string
+	Location     string
+}
+
+func (q *Queries) InsertCheckpointPublication(ctx context.Context, arg InsertCheckpointPublicationParams) error {
+	_, err := q.db.Exec(ctx, insertCheckpointPublication, arg.CheckpointID, arg.Target, arg.Location)
+	return err
+}
+
 const latestCheckpoint = `-- name: LatestCheckpoint :one
 SELECT id, environment_id, seq, head_hash, issued_at, key_id, signature FROM checkpoints
 WHERE environment_id = $1 AND key_id = $2
@@ -152,6 +169,48 @@ type ListCheckpointsParams struct {
 
 func (q *Queries) ListCheckpoints(ctx context.Context, arg ListCheckpointsParams) ([]Checkpoint, error) {
 	rows, err := q.db.Query(ctx, listCheckpoints, arg.EnvironmentID, arg.BeforeSeq, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Checkpoint
+	for rows.Next() {
+		var i Checkpoint
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvironmentID,
+			&i.Seq,
+			&i.HeadHash,
+			&i.IssuedAt,
+			&i.KeyID,
+			&i.Signature,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unpublishedCheckpoints = `-- name: UnpublishedCheckpoints :many
+SELECT c.id, c.environment_id, c.seq, c.head_hash, c.issued_at, c.key_id, c.signature FROM checkpoints c
+WHERE NOT EXISTS (SELECT 1 FROM checkpoint_publications p
+                  WHERE p.checkpoint_id = c.id AND p.target = $1)
+ORDER BY c.issued_at, c.environment_id, c.seq
+LIMIT $2
+`
+
+type UnpublishedCheckpointsParams struct {
+	Target string
+	Lim    int32
+}
+
+// Checkpoints not yet copied to this target, oldest first (ADR 0012).
+func (q *Queries) UnpublishedCheckpoints(ctx context.Context, arg UnpublishedCheckpointsParams) ([]Checkpoint, error) {
+	rows, err := q.db.Query(ctx, unpublishedCheckpoints, arg.Target, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
