@@ -1,5 +1,5 @@
 # Catena Audit. Run `make help` for targets.
-.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo prod-env prod-up prod-down prod-logs prod-backup
+.PHONY: help up down clean logs migrate test test-go test-sdk lint lint-go lint-api lint-web lint-sdk demo tamper-demo verify-offline prod-env prod-up prod-down prod-logs prod-backup
 
 COMPOSE  := docker compose --env-file .env -f deploy/docker-compose.yml
 PROD     := docker compose --env-file .env.prod -f deploy/docker-compose.prod.yml
@@ -55,6 +55,10 @@ demo: ## Create an app, send events with the SDK, verify the chain
 
 tamper-demo: ## Edit a stored event as superuser and watch verify catch it
 	@./scripts/tamper-demo.sh
+
+verify-offline: ## Check an NDJSON export against saved checkpoints: make verify-offline EXPORT=f.ndjson CHECKPOINT=cp.json PUBKEY=<base64>
+	@test -n "$(EXPORT)" -a -n "$(CHECKPOINT)" -a -n "$(PUBKEY)" || { echo "usage: make verify-offline EXPORT=<file.ndjson> CHECKPOINT=<file.json> PUBKEY=<base64>"; exit 2; }
+	go run ./cmd/catena-verify -export "$(EXPORT)" -checkpoint "$(CHECKPOINT)" -public-key "$(PUBKEY)"
 
 # ---- Production on one VM with an existing PostgreSQL (ADR 0010, runbook "Deploy to the VM") ----
 

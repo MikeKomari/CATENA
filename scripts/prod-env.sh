@@ -8,6 +8,8 @@ if [[ -f .env.prod ]]; then
   exit 0
 fi
 rand() { od -An -N24 -tx1 /dev/urandom | tr -d ' \n'; }
-sed -e "s/GENERATED_OWNER/$(rand)/" -e "s/GENERATED_APP/$(rand)/" .env.prod.example > .env.prod
+cp=$(head -c 32 /dev/urandom | base64)
+sed -e "s/GENERATED_OWNER/$(rand)/" -e "s/GENERATED_APP/$(rand)/" \
+    -e "s|GENERATED_CHECKPOINT|$cp|" .env.prod.example > .env.prod
 chmod 600 .env.prod
 echo "Created .env.prod. Fill in every CHANGE_ME (domain, superuser password, GitHub OAuth), then run: make prod-up"

@@ -40,6 +40,8 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?create a GitHub OAuth app}
       RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-20}
       RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-40}
+      CHECKPOINT_SIGNING_KEY: ${CHECKPOINT_SIGNING_KEY:-}
+      CHECKPOINT_INTERVAL: ${CHECKPOINT_INTERVAL:-1h}
     depends_on:
       migrate: { condition: service_completed_successfully }
     healthcheck:
