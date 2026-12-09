@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Catena Audit API
-  version: 1.0.0
+  version: 1.1.0
   summary: Centralized, tamper-evident audit log service.
   description: |
     Apps push audit events to one ingest endpoint with an API key. App owners
@@ -45,6 +45,8 @@ tags:
     description: Searching and reading stored events.
   - name: Chain
     description: Hash-chain verification.
+  - name: Checkpoints
+    description: Signed statements of a chain's head, for verification off the server (ADR 0011).
   - name: Operations
     description: Health and metrics.
 
@@ -545,6 +547,94 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /v1/environments/{env_id}/events/export:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    get:
+      tags: [Events]
+      operationId: exportEvents
+      summary: Download an environment's events as NDJSON or CSV
+      description: |
+        Streams events oldest first (ascending `seq`) from one consistent
+        snapshot, as a file download.
+
+        - `format=ndjson`: one `Event` per line, with `prev_hash` and `hash`.
+          Filters are not accepted, because only an unfiltered export can be
+          checked with the offline verifier `catena-verify` (ADR 0011).
+        - `format=csv`: one row per event, for people. Accepts the same
+          filters as `listEvents`. A cell that starts with `=`, `+`, `-`, `@`,
+          tab or carriage return is prefixed with `'` so a spreadsheet does not
+          run it as a formula.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [ndjson, csv]
+        - name: actor_id
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: action
+          in: query
+          schema:
+            $ref: '#/components/schemas/Action'
+        - name: target_type
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: target_id
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+        - name: outcome
+          in: query
+          schema:
+            $ref: '#/components/schemas/Outcome'
+        - name: from
+          in: query
+          description: Inclusive lower bound on `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Exclusive upper bound on `occurred_at`.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 'The export, sent with `Content-Disposition: attachment`.'
+          content:
+            application/x-ndjson:
+              schema:
+                type: string
+                description: One JSON `Event` object per line.
+            text/csv:
+              schema:
+                type: string
+                description: |
+                  Header row: seq, event_id, occurred_at, received_at,
+                  actor_type, actor_id, actor_display, action, target_type,
+                  target_id, target_display, outcome, ip, user_agent,
+                  request_id, metadata, hash.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /v1/environments/{env_id}/events/{event_id}:
     parameters:
       - $ref: '#/components/parameters/EnvId'
@@ -598,6 +688,92 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/NotFound'
+
+  /v1/environments/{env_id}/checkpoints:
+    parameters:
+      - $ref: '#/components/parameters/EnvId'
+    get:
+      tags: [Checkpoints]
+      operationId: listCheckpoints
+      summary: List an environment's signed checkpoints, newest first
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of checkpoints.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckpointList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Checkpoints]
+      operationId: createCheckpoint
+      summary: Sign a checkpoint of the chain's current head now
+      description: |
+        Verifies the events added since the previous checkpoint, then signs
+        and stores a checkpoint of the current head. If the newest checkpoint
+        already covers the current head, returns it with `200` instead of
+        creating another. Returns `409` when the chain is empty, or when
+        verification fails (the problem `detail` names the broken `seq`):
+        a broken chain is never signed.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The newest checkpoint already covers the current head.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkpoint'
+        '201':
+          description: Checkpoint created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Checkpoint'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The chain is empty, or it failed verification and was not signed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/CheckpointsOff'
+
+  /v1/checkpoint-key:
+    get:
+      tags: [Checkpoints]
+      operationId: getCheckpointKey
+      summary: The public key that signs checkpoints
+      description: Save it somewhere off the server once; `catena-verify` needs it to check signatures.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The current signing key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckpointKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/CheckpointsOff'
 
   /healthz:
     get:
@@ -778,6 +954,12 @@ components:
             $ref: '#/components/schemas/Problem'
     ServiceUnavailable:
       description: Database unavailable (or GitHub sign-in not configured). Retrying later is safe.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    CheckpointsOff:
+      description: Checkpoint signing is not configured (`CHECKPOINT_SIGNING_KEY` is unset).
       content:
         application/problem+json:
           schema:
@@ -1124,6 +1306,71 @@ components:
           checked: 41
           broken_seq: 42
           reason: hash_mismatch
+
+    Checkpoint:
+      type: object
+      description: |
+        A signed statement that environment `environment_id` had `seq` events
+        ending in `head_hash` at `issued_at`. The signature is Ed25519 over the
+        bytes `catena-checkpoint-v1\n` followed by the JCS (RFC 8785) form of
+        `{version, environment_id, seq, head_hash, issued_at, key_id}`.
+      required: [version, environment_id, seq, head_hash, issued_at, key_id, signature]
+      properties:
+        version:
+          type: integer
+          const: 1
+        environment_id:
+          type: string
+          format: uuid
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+        head_hash:
+          $ref: '#/components/schemas/Hash'
+        issued_at:
+          type: string
+          format: date-time
+        key_id:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+          description: First 16 hex characters of SHA-256 of the raw public key.
+        signature:
+          type: string
+          description: Base64 (standard, padded) Ed25519 signature, 64 bytes.
+      examples:
+        - version: 1
+          environment_id: 0193a6f2-6c1e-7b4a-9d2e-3f5a7c9e1b20
+          seq: 1204
+          head_hash: 9b74c9897bac770ffc029102a200c5de9b74c9897bac770ffc029102a200c5de
+          issued_at: '2026-12-09T10:00:00.000000Z'
+          key_id: 3f1c9a0b7d2e4c18
+          signature: c2lnbmF0dXJlLWV4YW1wbGUtc2lnbmF0dXJlLWV4YW1wbGUtc2lnbmF0dXJlLWV4YW1wbGUtc2lnbmF0dXJl
+
+    CheckpointList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Checkpoint'
+        next_cursor:
+          $ref: '#/components/schemas/NextCursor'
+
+    CheckpointKey:
+      type: object
+      required: [algorithm, key_id, public_key]
+      properties:
+        algorithm:
+          type: string
+          const: ed25519
+        key_id:
+          type: string
+          pattern: '^[0-9a-f]{16}$'
+        public_key:
+          type: string
+          description: Base64 (standard, padded) raw 32-byte Ed25519 public key.
 
     # ---------- Account ----------
     User:
