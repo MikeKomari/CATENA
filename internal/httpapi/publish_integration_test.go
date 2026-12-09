@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,11 @@ func TestCheckpointsArePublishedOnceAndRetried(t *testing.T) {
 	app := h.createApp(s, "LEXI")
 	env := app.Environment.ID
 	h.ingest(app.Key.Key, event())
+
+	resp, body := h.do(http.MethodGet, "/v1/checkpoint-key", s, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"publishing":true`) || strings.Contains(string(body), repo) {
+		t.Fatalf("checkpoint key: %d %s", resp.StatusCode, body)
+	}
 
 	// GitHub is down: the checkpoint is still created, nothing is recorded as published.
 	gh.SetFail(http.StatusServiceUnavailable)

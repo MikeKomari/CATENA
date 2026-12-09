@@ -78,6 +78,17 @@ export default function CheckpointsPage() {
             ) : (
               <span className="hint">{keyRes.error ?? "Loading…"}</span>
             )}
+            {key && (
+              key.publishing ? (
+                <p className="hint" style={{ margin: 0 }}>
+                  <span className="badge ok">Automatic copies on</span> Every checkpoint is also committed to the operator&apos;s private GitHub repository within seconds.
+                </p>
+              ) : (
+                <p className="hint" style={{ margin: 0 }}>
+                  Automatic copies are off: download checkpoints regularly, or ask the operator to set <code>CHECKPOINT_PUBLISH_REPO</code> (runbook: &quot;Publish checkpoints to GitHub&quot;).
+                </p>
+              )
+            )}
           </section>
 
           <div className="spread" style={{ margin: "16px 0 12px" }}>

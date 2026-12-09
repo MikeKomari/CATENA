@@ -91,10 +91,11 @@ func (s *Server) getCheckpointKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sg := s.Checkpoints.Signer
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"algorithm":  "ed25519",
 		"key_id":     sg.KeyID(),
 		"public_key": base64.StdEncoding.EncodeToString(sg.PublicKey()),
+		"publishing": s.Checkpoints.Publisher != nil,
 	})
 }
 

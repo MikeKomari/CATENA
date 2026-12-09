@@ -78,7 +78,7 @@ export type Checkpoint = {
   signature: string;
 };
 
-export type CheckpointKey = { algorithm: "ed25519"; key_id: string; public_key: string };
+export type CheckpointKey = { algorithm: "ed25519"; key_id: string; public_key: string; publishing: boolean };
 
 export type VerifyResult = {
   ok: boolean;

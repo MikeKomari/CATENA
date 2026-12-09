@@ -39,12 +39,13 @@ func (h *harness) publicKey(session string) ed25519.PublicKey {
 		h.t.Fatalf("checkpoint key: %d %s", resp.StatusCode, body)
 	}
 	k := decode[struct {
-		Algorithm string `json:"algorithm"`
-		KeyID     string `json:"key_id"`
-		PublicKey string `json:"public_key"`
+		Algorithm  string `json:"algorithm"`
+		KeyID      string `json:"key_id"`
+		PublicKey  string `json:"public_key"`
+		Publishing *bool  `json:"publishing"`
 	}](h.t, body)
 	raw, err := base64.StdEncoding.DecodeString(k.PublicKey)
-	if err != nil || k.Algorithm != "ed25519" || k.KeyID != checkpoint.KeyID(raw) {
+	if err != nil || k.Algorithm != "ed25519" || k.KeyID != checkpoint.KeyID(raw) || k.Publishing == nil || *k.Publishing {
 		h.t.Fatalf("bad key response %s", body)
 	}
 	return raw
