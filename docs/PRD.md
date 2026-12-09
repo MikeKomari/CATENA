@@ -87,6 +87,19 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 | 5 | SDK and example app | SDK tests green | Done |
 | 6 | Compose, CI, demos, docs refresh, final report | Owner approval | Built; awaiting owner review |
 
+## v2 (proposed, branch `feat/v2`)
+
+The owner asked for v2 features on 2026-12-09. Each comes from the v1 out-of-scope list above.
+
+| ID | Requirement | Priority |
+|---|---|---|
+| R-19 | Signed checkpoints: the API signs "environment E had seq N with head hash H at time T" with Ed25519, hourly and on demand, after verifying the events since the previous checkpoint ([ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md)). | Must |
+| R-20 | Export: every event of an environment as NDJSON (with hashes, `seq` order), or a filtered CSV whose cells cannot run as spreadsheet formulas. | Must |
+| R-21 | Offline verifier `catena-verify`: recomputes the chain from an NDJSON export and checks saved checkpoints against it, with no access to the server. | Must |
+| R-22 | Dashboard: export buttons on the events page; a checkpoints page with "Create checkpoint", download and the public key. | Must |
+
+Acceptance: after `make tamper-demo`-style tampering that also recomputes every later hash (so server-side verify says `ok`), `catena-verify` with a checkpoint taken before the tampering reports the change.
+
 ## Open questions
 
 1. **Volume:** expected events per day and peak events per second for CHROMIQ and LEXI. Drives the rate-limit defaults and whether the per-environment serialized chain ([ADR 0003](adr/0003-postgres-with-own-hash-chain.md)) is enough.
