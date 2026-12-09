@@ -1,6 +1,6 @@
 # 0011. Signed checkpoints, a full export and an offline verifier
 
-- **Status:** Proposed (built on `feat/v2`, awaiting owner acceptance)
+- **Status:** Accepted (owner, 2026-12-09)
 - **Date:** 2026-12-09
 
 ## Context

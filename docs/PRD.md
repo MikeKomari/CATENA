@@ -87,7 +87,7 @@ CHROMIQ and LEXI each need an audit trail. Building one per app duplicates work,
 | 5 | SDK and example app | SDK tests green | Done |
 | 6 | Compose, CI, demos, docs refresh, final report | Owner approval | Built; awaiting owner review |
 
-## v2 (proposed, branch `feat/v2`)
+## v2 (accepted, branch `feat/v2`)
 
 The owner asked for v2 features on 2026-12-09. Each comes from the v1 out-of-scope list above.
 
@@ -100,7 +100,7 @@ The owner asked for v2 features on 2026-12-09. Each comes from the v1 out-of-sco
 
 Acceptance: after `make tamper-demo`-style tampering that also recomputes every later hash (so server-side verify says `ok`), `catena-verify` with a checkpoint taken before the tampering reports the change.
 
-Status: built on `feat/v2`; `make rewrite-demo` shows the acceptance and runs in CI. ADR 0011 awaits owner acceptance.
+Status: built on `feat/v2`; `make rewrite-demo` shows the acceptance and runs in CI. ADR 0011 accepted by the owner on 2026-12-09.
 
 ## Open questions
 
