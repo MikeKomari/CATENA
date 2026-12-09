@@ -6,6 +6,7 @@ import type { App, Environment, Page } from "@/lib/types";
 
 const TABS = [
   { id: "events", label: "Events" },
+  { id: "checkpoints", label: "Checkpoints" },
   { id: "keys", label: "Keys" },
   { id: "setup", label: "Setup" },
 ] as const;
@@ -23,9 +24,10 @@ export function EnvHeader({ appId, envId, current }: { appId: string; envId: str
         <h1 style={{ margin: 0 }}>{app?.name ?? "…"} · {env?.name ?? "…"}</h1>
         {env && <span className={`badge${env.kind === "live" ? " live" : ""}`}>{env.kind}</span>}
       </div>
-      {!app?.is_system && (
+      {app && (
         <nav className="tabs" aria-label="Environment" style={{ marginBottom: 20 }}>
-          {TABS.map((t) => (
+          {/* The self-audit app has no keys or setup, but its chain is checkpointed too. */}
+          {TABS.filter((t) => !app.is_system || t.id === "events" || t.id === "checkpoints").map((t) => (
             <Link key={t.id} href={`/apps/${appId}/env/${envId}/${t.id}`} role="tab"
               aria-selected={t.id === current} className="button" style={{ border: "none", borderBottom: t.id === current ? "2px solid var(--accent)" : "2px solid transparent", borderRadius: 0 }}>
               {t.label}

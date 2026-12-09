@@ -67,6 +67,19 @@ export type EnvironmentStatus = {
   last_event_at: string | null;
 };
 
+/** A signed statement of a chain's head (ADR 0011). */
+export type Checkpoint = {
+  version: 1;
+  environment_id: string;
+  seq: number;
+  head_hash: string;
+  issued_at: string;
+  key_id: string;
+  signature: string;
+};
+
+export type CheckpointKey = { algorithm: "ed25519"; key_id: string; public_key: string };
+
 export type VerifyResult = {
   ok: boolean;
   checked: number;

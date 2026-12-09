@@ -13,6 +13,16 @@ type Filters = { actor_id: string; action: string; target_type: string; target_i
 const EMPTY: Filters = { actor_id: "", action: "", target_type: "", target_id: "", outcome: "", from: "", to: "" };
 const PAGE_SIZE = 50;
 
+/** The filters alone, for the CSV export (which takes the same filters). */
+function filterQuery(f: Filters): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) {
+    if (!v) continue;
+    q.set(k, k === "from" || k === "to" ? new Date(v).toISOString() : v.trim());
+  }
+  return q.toString();
+}
+
 function toQuery(f: Filters, cursor?: string): string {
   const q = new URLSearchParams({ limit: String(PAGE_SIZE) });
   for (const [k, v] of Object.entries(f)) {
@@ -73,7 +83,17 @@ export default function EventsPage() {
       <EnvHeader appId={appId} envId={envId} current="events" />
       <div className="spread" style={{ marginBottom: 12 }}>
         <VerifyChain envId={envId} />
-        <button type="button" onClick={() => setRefresh((n) => n + 1)}>Refresh</button>
+        <div className="row">
+          <a className="button" href={`/v1/environments/${envId}/events/export?format=csv${filterQuery(filters) ? `&${filterQuery(filters)}` : ""}`}
+            download title="The events matching the applied filters, as a spreadsheet">
+            Export CSV
+          </a>
+          <a className="button" href={`/v1/environments/${envId}/events/export?format=ndjson`} download
+            title="Every event with its hashes, for checking offline with catena-verify (filters do not apply)">
+            Export all (NDJSON)
+          </a>
+          <button type="button" onClick={() => setRefresh((n) => n + 1)}>Refresh</button>
+        </div>
       </div>
 
       <form className="filters card" onSubmit={apply} aria-label="Filter events">
