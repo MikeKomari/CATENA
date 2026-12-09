@@ -23,3 +23,6 @@ dist/
 
 # demo output
 .demo-env
+
+# Written by `next dev` (Next.js agent rules); not part of this repo
+web/AGENTS.md
