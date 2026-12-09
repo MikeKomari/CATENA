@@ -1,7 +1,7 @@
 # 0010. Production runs on the owner's VM, using its PostgreSQL 16, behind Caddy
 
-- **Status:** Proposed
-- **Date:** 2026-12-07
+- **Status:** Accepted
+- **Date:** 2026-12-09
 
 ## Context
 CHROMIQ and LEXI run on Vercel, so Catena must be reachable over public HTTPS. The owner already has a VM with Docker and a PostgreSQL 16 server, and chose to host Catena there and use that database. The test suite passes on PostgreSQL 16.16 and 17. Expected volume is still unknown (PRD open question 1); the measured baseline is about 2,000 events/s per key under the default rate limit.
