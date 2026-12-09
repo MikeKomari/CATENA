@@ -234,6 +234,7 @@ Do this if the key may have leaked or the VM was compromised. If the key is simp
 
 - **Symptom:** "Verify chain" shows "Broken at seq N"; `catena_chain_verify_failures_total` increased.
 - **Check:** re-run "Verify chain" on the environment's Events page (or `curl --cookie "catena_session=<token>" http://localhost:3000/v1/environments/<env_id>/chain/verify`), then inspect the event at that `seq` in psql: `SELECT * FROM events WHERE environment_id = '<env_id>' AND seq = <N>;`. `make tamper-demo` shows what this looks like.
+- **Also arrives as:** an "audit chain broken" message in the alert channel, if `ALERT_WEBHOOK_URL` is set.
 - **Fix:** treat as a security incident. Do not "repair" the row. Run `catena-verify` on a fresh export against your off-VM checkpoints to learn whether older events were also rewritten. Preserve a `pg_dump`, find who had database superuser access, compare against backups to see what changed.
 - **Escalate to:** owner; write a postmortem.
 
@@ -282,11 +283,24 @@ docker compose --env-file .env -f deploy/docker-compose.yml run --rm --entrypoin
 - **Check:** `docker compose --env-file .env -f deploy/docker-compose.yml logs --tail=100 web`.
 - **Fix:** `docker compose --env-file .env -f deploy/docker-compose.yml restart web`.
 
-## Suggested alerts (not shipped in v1)
+## Alerts
+
+**Shipped** ([ADR 0013](adr/0013-alert-webhook.md)): set `ALERT_WEBHOOK_URL` in `.env.prod` to a Slack or Discord incoming-webhook URL (Slack: create an app → Incoming Webhooks; Discord: channel settings → Integrations → Webhooks). Treat the URL like a password. Then `make prod-up` and `make prod-alert-test`; a "test message" should appear in the channel.
+
+| Alert in the channel | Meaning | What to do |
+|---|---|---|
+| audit chain broken (possible tampering) | Verify or the hourly checkpoint run found an edited, missing or reordered event | [Chain verification fails](#chain-verification-fails) |
+| checkpoint repository holds a different file | Someone wrote a checkpoint under this key that the API did not sign | Security incident; check `git log` in the repository |
+| checkpoints are not reaching GitHub | Publishing failed three runs in a row | [Publish checkpoints to GitHub](#publish-checkpoints-to-github): usually an expired token |
+
+The same alert repeats at most every 6 hours. Delivery results are in `catena_alerts_total{result}`. Alerts need the API running, so also keep an outside uptime check on `https://<domain>/` (any free uptime monitor).
+
+**Suggested rules** if you later add Prometheus and Alertmanager:
 
 | Alert | Rule |
 |---|---|
 | API not ready | `/readyz` failing for 2 minutes |
 | Chain broken | `increase(catena_chain_verify_failures_total[1h]) > 0` |
+| Alerts not delivered | `increase(catena_alerts_total{result="failed"}[1h]) > 0` |
 | Ingest slow | p95 `catena_ingest_duration_seconds` above 120 ms (3 × the measured 40 ms single-writer baseline) for 10 minutes |
 | Heavy rejection | `rate(catena_events_rejected_total[5m])` above a threshold set after launch |
