@@ -30,6 +30,9 @@ The API is a modular monolith: one process, with packages separated by responsib
 | Ingest | Strict decode, validation, batch handling | Go | `internal/ingest` |
 | Chain | Canonical JSON, hashing, append under lock, verify | Go, `gowebpki/jcs` | `internal/chain` |
 | Query | Event search, status, workspace scoping | Go, sqlc | `internal/query` |
+| Checkpoints | Sign and store chain heads (Ed25519), hourly loop, incremental verify before signing ([ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md)) | Go, `crypto/ed25519` | `internal/checkpoint` |
+| Export | Streams events as NDJSON (full, verifiable) or CSV (filtered, spreadsheet-safe) | Go | `internal/export` |
+| Offline verifier | Recomputes the chain from an export and checks saved checkpoints, on the owner's machine | Go CLI | `cmd/catena-verify`, `internal/offline` |
 | Rate limit | Token bucket per key, in memory | Go, `x/time/rate` | `internal/ratelimit` |
 | Manage | App, environment and key changes, test event, self-audit | Go | `internal/manage`, `internal/account`, `internal/audit` |
 | HTTP layer | Router, handlers, problem responses, metrics | Go, chi, Prometheus client | `internal/httpapi`, `internal/httpx`, `internal/metrics` |
@@ -56,11 +59,12 @@ See [erd.puml](architecture/erd.puml). Key rules:
 | `catena_owner` | `migrate` | Owner (DDL) | Owner |
 | `catena_app` | `api` (ingest and dashboard) | `INSERT`, `SELECT` only | `SELECT`/`INSERT`/`UPDATE` as needed; `DELETE` only on `sessions` |
 
+- **Checkpoints** (`checkpoints`): one row per signed head; unique `(environment_id, seq, key_id)`, so asking twice for the same head returns the existing row. The same append-only grants and trigger as `events` apply.
   One runtime role serves both ingest and dashboard: neither needs to change an event, so splitting pools buys nothing. A `BEFORE UPDATE OR DELETE` trigger on `events` raises an error for every role, as a second layer.
 
 ## API contract
 
-`api/openapi.yaml` (OpenAPI 3.1, 21 operations) is the source of truth; every handler was written after its entry. Lint: `make lint-api` (Redocly; deliberate exceptions in `.redocly.lint-ignore.yaml`). Errors use `application/problem+json` (RFC 9457) with `urn:catena:problem:*` types. Lists use opaque cursor pagination (`cursor`, `limit` 1-200, response `next_cursor`): apps, environments and keys newest first; events by `seq`, newest first.
+`api/openapi.yaml` (OpenAPI 3.1, 25 operations) is the source of truth; every handler was written after its entry. Lint: `make lint-api` (Redocly; deliberate exceptions in `.redocly.lint-ignore.yaml`). Errors use `application/problem+json` (RFC 9457) with `urn:catena:problem:*` types. Lists use opaque cursor pagination (`cursor`, `limit` 1-200, response `next_cursor`): apps, environments and keys newest first; events by `seq`, newest first.
 
 **Authentication split** (enforced by router groups, not by checks inside handlers):
 
@@ -108,6 +112,14 @@ Runs in one `REPEATABLE READ` read-only transaction, so concurrent ingest cannot
 
 **Limit:** full scan, O(n) per call: measured 4.6 s for 160,000 events (about 2.8 s per 100k). The API's 60 s write timeout therefore caps a synchronous verify at roughly 2 million events per environment. Accepting a full-scan synchronous verify in v1 because CHROMIQ and LEXI are far below that; signed checkpoints or an async verify job are the later fix.
 
+### Checkpoints and export (v2, [ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md))
+
+- **Signed bytes:** `"catena-checkpoint-v1\n"` followed by the JCS form of `{version: 1, environment_id, seq, head_hash (hex), issued_at, key_id}`. `issued_at` is truncated to microseconds so it survives a database round trip. `key_id` = first 16 hex characters of SHA-256 of the public key.
+- **Key:** `CHECKPOINT_SIGNING_KEY` = base64 of a 32-byte Ed25519 seed. Unset: checkpoint endpoints answer `503` and the loop does not start. A malformed value stops the API at startup without echoing the value.
+- **Create** (`POST …/checkpoints`, and every `CHECKPOINT_INTERVAL`, default 1 h, for environments whose head moved): in one `REPEATABLE READ` read-only transaction, re-reads the newest checkpoint's event and checks its hash is unchanged, then verifies only the events after it (`VerifyFrom`). A broken chain is never signed: `409` with the broken `seq`. Head unchanged: `200` with the existing checkpoint; new: `201`. Metric: `catena_checkpoints_total{result}`.
+- **Export** (`GET …/events/export`): `format=ndjson` streams every event in `seq` order with `prev_hash` and `hash` (filters are refused with `400`, so the file is always verifiable); `format=csv` accepts the event filters and prefixes `'` to cells starting with `=`, `+`, `-`, `@`, tab or CR (formula injection). Both read one `REPEATABLE READ` snapshot in pages of 1,000 and extend the write deadline per page, so a large export is not cut by the 60 s timeout. A failure mid-stream ends the response early; `catena-verify` then reports a short or broken file rather than a silent pass.
+- **Offline verify:** `catena-verify -export events.ndjson -checkpoint cp.json -public-key <base64>` recomputes every hash from genesis with the same `internal/chain` code, then checks each checkpoint's signature, environment and the hash at its `seq`. Exit 0 ok, 1 tampering or bad signature, 2 usage or unreadable input.
+
 ### Keys
 
 - Generation: 32 bytes from `crypto/rand`, base62-encoded and left-padded to 43 characters, prefixed by kind: `ctn_live_` + 43 chars = 52 characters.
@@ -154,7 +166,7 @@ Runs in one `REPEATABLE READ` read-only transaction, so concurrent ingest cannot
 ## Observability
 
 - **Logs:** structured JSON (`log/slog`), one line per request with method, route pattern (not the raw path, so ids stay out), status, duration and request id. The request id is also returned as `X-Request-Id` and inside problem responses. Never logged: keys, session tokens, event `metadata`. Gap: the access log does not carry the key id or workspace id yet.
-- **Metrics** (`/metrics`): `catena_events_ingested_total{environment}`, `catena_events_rejected_total{reason}`, `catena_ingest_duration_seconds` (histogram), `catena_rate_limited_total`, `catena_chain_verify_failures_total`, plus Go runtime and process collectors. No pgx pool metrics yet.
+- **Metrics** (`/metrics`): `catena_events_ingested_total{environment}`, `catena_events_rejected_total{reason}`, `catena_ingest_duration_seconds` (histogram), `catena_rate_limited_total`, `catena_chain_verify_failures_total`, `catena_checkpoints_total{result}` (`created`, `unchanged`, `chain_broken`, `error`), plus Go runtime and process collectors. No pgx pool metrics yet.
 - **Health:** `/healthz` (process up), `/readyz` (database ping within 2 s, else `503`). The API image has no shell or curl, so Compose probes it with `api healthcheck`, a subcommand that calls `/healthz`.
 - **Alerts:** none shipped in v1 (no alert manager in the stack). Suggested rules are listed in the [runbook](runbook.md).
 
@@ -180,7 +192,8 @@ Runs in one `REPEATABLE READ` read-only transaction, so concurrent ingest cannot
 - Accepting a full-scan verify because chains are small in v1.
 - Accepting event loss on app crash (in-memory SDK queue) because the outbox SDK is a later phase.
 - Accepting a single API instance with no HA because v1 is self-hosted for two apps.
-- Accepting that a superuser can rewrite a whole chain consistently, because signed checkpoints are out of scope.
+- Accepting that a superuser can rewrite a whole chain consistently between the last off-VM checkpoint and now, because checkpoints run hourly by default ([ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md)); events at or before a checkpoint the owner holds elsewhere are protected.
+- Accepting that the checkpoint signing key lives on the VM, so root can sign forged new checkpoints, because copies already held off the VM still expose a rewrite of older events.
 - Accepting a synchronous verify capped at roughly 2 million events per environment (60 s write timeout) because v1 chains are far smaller.
 
 ## Decisions

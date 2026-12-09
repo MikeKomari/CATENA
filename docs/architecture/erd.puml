@@ -92,7 +92,19 @@ entity events {
   * prev_hash : bytea
   * hash : bytea
 }
+entity checkpoints {
+  * id : uuid <<PK>>
+  --
+  * environment_id : uuid <<FK>>
+  * seq : bigint
+  * head_hash : bytea  (32 bytes)
+  * issued_at : timestamptz
+  * key_id : text  (16 hex)
+  * signature : bytea  (Ed25519, 64 bytes)
+  unique (environment_id, seq, key_id)
+}
 
+environments ||--o{ checkpoints
 users ||--o{ workspace_members
 workspaces ||--o{ workspace_members
 users ||--o{ sessions

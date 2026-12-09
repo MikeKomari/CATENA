@@ -60,12 +60,15 @@ audit.record({ actor: { type: "user", id: "usr_42" }, action: "user.login", targ
 
 v1 is built: ingest with idempotency, per-environment hash chain and verify, apps, environments and keys, GitHub sign-in (plus a dev-only token), the dashboard with onboarding, events and keys, the Node SDK, the Docker Compose stack and CI.
 
+v2 (branch `feat/v2`, [ADR 0011](docs/adr/0011-signed-checkpoints-and-offline-verify.md) proposed): Ed25519-signed checkpoints (hourly and on demand), event export as NDJSON (verifiable) and CSV (filtered), and `catena-verify`, an offline verifier that catches a full chain rewrite by someone with root on the VM.
+
 | Area | Where |
 |---|---|
 | API contract | [api/openapi.yaml](api/openapi.yaml) |
 | API and migrations (Go) | `cmd/`, `internal/`, `db/` |
 | Dashboard (Next.js) | `web/` |
+| Offline verifier | `cmd/catena-verify/` |
 | SDK and example | `sdk/ts/`, `examples/node-sample/` |
 | Stack and CI | `deploy/`, `scripts/`, `Makefile`, `.github/workflows/ci.yml` |
 
-Not in v1: signed checkpoints, crypto-shredding, an outbox SDK (so events queued in an app that crashes are lost), a Go SDK, roles beyond Owner, invites, CSV export, live streaming, and multi-instance rate limiting. See the [PRD](docs/PRD.md) scope.
+Not built yet: crypto-shredding, an outbox SDK (so events queued in an app that crashes are lost), a Go SDK, roles beyond Owner, invites, live streaming, and multi-instance rate limiting. See the [PRD](docs/PRD.md) scope.

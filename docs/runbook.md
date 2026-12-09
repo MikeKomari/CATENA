@@ -149,6 +149,32 @@ make up
 
 Then run "Verify chain" for each environment.
 
+`CHECKPOINT_SIGNING_KEY` is not in the dump. Back it up separately ([Checkpoints and offline verify](#checkpoints-and-offline-verify)); restoring with a different key still works, but new checkpoints get a new `key_id`.
+
+## Checkpoints and offline verify
+
+Signed checkpoints ([ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md)) only protect you if copies live somewhere the VM cannot reach.
+
+1. **Keep the public key.** Any environment's Checkpoints tab shows it (or `curl --cookie "catena_session=<token>" https://<domain>/v1/checkpoint-key`). Save it with its `key_id` in your password manager or notes. It is not secret.
+2. **Copy checkpoints off the VM regularly** (weekly is a sensible default): Checkpoints tab → "Download all". Store the files on your laptop or cloud drive, not on the VM.
+3. **Back up the signing key separately** from database backups: copy `CHECKPOINT_SIGNING_KEY` from `.env.prod` into your password manager. Never paste it into chat, tickets or logs.
+4. **Verify offline** on your own machine, from a checkout of this repo: Events tab → "Export all (NDJSON)", then run the command below.
+
+```bash
+go run ./cmd/catena-verify -export <file>.ndjson -checkpoint <checkpoints>.json -public-key <base64-public-key>
+```
+
+Exit 0: the chain is intact and matches every checkpoint. Exit 1: tampering or a bad signature; the output names the `seq`; treat it as a security incident ([Chain verification fails](#chain-verification-fails)). Exit 2: wrong arguments or an unreadable file.
+
+## Rotate the signing key
+
+Do this if the key may have leaked or the VM was compromised. If the key is simply lost, do the same; nothing already signed is affected.
+
+1. Save the current public key and `key_id` first; you need them to check older checkpoints.
+2. Generate a new key with `openssl rand -base64 32`, put it in `CHECKPOINT_SIGNING_KEY` in `.env.prod`, then `make prod-up`.
+3. The API logs the new `key_id`. Create a checkpoint for each environment, download them, and save the new public key.
+4. Old checkpoints stay valid under the old public key: run `catena-verify` once per key.
+
 ## Roll back
 
 1. Check out the previous release tag and rebuild: `git checkout <previous-tag>` then `make up`.
@@ -180,7 +206,7 @@ Then run "Verify chain" for each environment.
 
 - **Symptom:** "Verify chain" shows "Broken at seq N"; `catena_chain_verify_failures_total` increased.
 - **Check:** re-run "Verify chain" on the environment's Events page (or `curl --cookie "catena_session=<token>" http://localhost:3000/v1/environments/<env_id>/chain/verify`), then inspect the event at that `seq` in psql: `SELECT * FROM events WHERE environment_id = '<env_id>' AND seq = <N>;`. `make tamper-demo` shows what this looks like.
-- **Fix:** treat as a security incident. Do not "repair" the row. Preserve a `pg_dump`, find who had database superuser access, compare against backups to see what changed.
+- **Fix:** treat as a security incident. Do not "repair" the row. Run `catena-verify` on a fresh export against your off-VM checkpoints to learn whether older events were also rewritten. Preserve a `pg_dump`, find who had database superuser access, compare against backups to see what changed.
 - **Escalate to:** owner; write a postmortem.
 
 ## API down
