@@ -100,6 +100,8 @@ The owner asked for v2 features on 2026-12-09. Each comes from the v1 out-of-sco
 
 Acceptance: after `make tamper-demo`-style tampering that also recomputes every later hash (so server-side verify says `ok`), `catena-verify` with a checkpoint taken before the tampering reports the change.
 
+Status: built on `feat/v2`; `make rewrite-demo` shows the acceptance and runs in CI. ADR 0011 awaits owner acceptance.
+
 ## Open questions
 
 1. **Volume:** expected events per day and peak events per second for CHROMIQ and LEXI. Drives the rate-limit defaults and whether the per-environment serialized chain ([ADR 0003](adr/0003-postgres-with-own-hash-chain.md)) is enough.

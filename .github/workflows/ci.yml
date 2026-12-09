@@ -90,7 +90,7 @@ jobs:
             git /repo --config /repo/.gitleaks.toml --redact --verbose
 
   e2e:
-    name: End to end (make up, demo, tamper-demo)
+    name: End to end (make up, demo, tamper-demo, rewrite-demo)
     runs-on: ubuntu-latest
     needs: [go, web, sdk]
     steps:
@@ -98,11 +98,16 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
       - run: make up
       - name: SDK -> ingest -> query API -> verify ok
         run: make demo
       - name: Tamper with a row -> verify names the broken seq
         run: make tamper-demo
+      - name: Rewrite a whole chain -> server verify fooled, catena-verify catches it
+        run: make rewrite-demo
       - name: Logs on failure
         if: failure()
         run: docker compose --env-file .env -f deploy/docker-compose.yml logs --no-color
