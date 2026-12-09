@@ -103,8 +103,16 @@ entity checkpoints {
   * signature : bytea  (Ed25519, 64 bytes)
   unique (environment_id, seq, key_id)
 }
+entity checkpoint_publications {
+  * checkpoint_id : uuid <<PK, FK>>
+  * target : text <<PK>>  (github:owner/name@branch)
+  --
+  * location : text
+  * published_at : timestamptz
+}
 
 environments ||--o{ checkpoints
+checkpoints ||--o{ checkpoint_publications
 users ||--o{ workspace_members
 workspaces ||--o{ workspace_members
 users ||--o{ sessions

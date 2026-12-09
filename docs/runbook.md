@@ -156,7 +156,7 @@ Then run "Verify chain" for each environment.
 Signed checkpoints ([ADR 0011](adr/0011-signed-checkpoints-and-offline-verify.md)) only protect you if copies live somewhere the VM cannot reach.
 
 1. **Keep the public key.** Any environment's Checkpoints tab shows it (or `curl --cookie "catena_session=<token>" https://<domain>/v1/checkpoint-key`). Save it with its `key_id` in your password manager or notes. It is not secret.
-2. **Copy checkpoints off the VM regularly** (weekly is a sensible default): Checkpoints tab → "Download all". Store the files on your laptop or cloud drive, not on the VM.
+2. **Copy checkpoints off the VM.** Best: [publish them to GitHub](#publish-checkpoints-to-github) automatically. Otherwise, weekly: Checkpoints tab → "Download all", and store the files on your laptop or cloud drive, not on the VM.
 3. **Back up the signing key separately** from database backups: copy `CHECKPOINT_SIGNING_KEY` from `.env.prod` into your password manager. Never paste it into chat, tickets or logs.
 4. **Verify offline** on your own machine, from a checkout of this repo: Events tab → "Export all (NDJSON)", then run the command below.
 
@@ -165,6 +165,34 @@ go run ./cmd/catena-verify -export <file>.ndjson -checkpoint <checkpoints>.json 
 ```
 
 Exit 0: the chain is intact and matches every checkpoint. Exit 1: tampering or a bad signature; the output names the `seq`; treat it as a security incident ([Chain verification fails](#chain-verification-fails)). Exit 2: wrong arguments or an unreadable file.
+
+## Publish checkpoints to GitHub
+
+Optional, but it removes the need to download checkpoints by hand ([ADR 0012](adr/0012-publish-checkpoints-to-github.md)).
+
+1. On GitHub, create a **private** repository, for example `catena-checkpoints`, with a README so `main` exists.
+2. Settings → Rules (or Branches) → protect `main`: block force pushes and block deletion. This keeps every published checkpoint in git history even if a file is later changed.
+3. Create a fine-grained personal access token: only that repository, permission **Contents: Read and write**, nothing else. Set an expiry you will notice and put a renewal reminder in your calendar.
+4. In `.env.prod` set `CHECKPOINT_PUBLISH_REPO=<owner>/catena-checkpoints`, `CHECKPOINT_PUBLISH_TOKEN=<token>` (never paste it into chat or tickets), then `make prod-up`.
+5. Confirm: the API log says "publishing checkpoints off the VM"; after you press "Create checkpoint", a file appears under `checkpoints/` within seconds.
+
+**Verify from the repository** on your own machine. Use the public key you saved yourself, not only the one in the repository.
+
+```bash
+git clone git@github.com:<owner>/catena-checkpoints.git
+```
+
+```bash
+go run ./cmd/catena-verify -export <file>.ndjson -checkpoint catena-checkpoints -public-key <base64-public-key>
+```
+
+Checkpoint files are only ever added. This should print nothing; any line means a file was changed or deleted, which is a security incident:
+
+```bash
+git -C catena-checkpoints log --diff-filter=MD --name-only --format=%h
+```
+
+**If publishing fails:** read the API log line ("checkpoint publish failed"); HTTP 401 or 403 means the token expired or lost access (make a new one, step 3); 404 means the repository name or branch is wrong. Pending checkpoints are sent on the next run.
 
 ## Rotate the signing key
 
